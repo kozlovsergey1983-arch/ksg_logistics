@@ -4,6 +4,22 @@
     const main = document.querySelector('body > main');
     if (!existingNav || !main) return;
     document.body.classList.add('ksg-mobile');
+    if (typeof window.openDocumentPreview === 'function') {
+        const openPreview = window.openDocumentPreview;
+        window.openDocumentPreview = function (id) {
+            const document = documentsCache.find(item => item.id === id);
+            if (document?.preview_type === 'pdf') {
+                window.prompt('ksg-android:open-pdf', JSON.stringify({id, name: document.name}));
+                return;
+            }
+            return openPreview.call(this, id);
+        };
+        const preview = window.documentPreview;
+        window.documentPreview = function (document) {
+            if (document.preview_type !== 'pdf') return preview.call(this, document);
+            return '<div class="document-preview unavailable"><span>PDF</span></div>';
+        };
+    }
     const originalFetch = window.fetch.bind(window);
     window.fetch = async (input, options) => {
         const response = await originalFetch(input, options);

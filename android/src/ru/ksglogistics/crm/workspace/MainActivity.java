@@ -23,6 +23,7 @@ import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
 import android.widget.Toast;
+import org.json.JSONException;
 import org.json.JSONObject;
 
 import java.io.ByteArrayOutputStream;
@@ -146,7 +147,22 @@ public final class MainActivity extends Activity {
     private final class Chrome extends WebChromeClient {
         @Override public boolean onJsPrompt(WebView view, String url, String message,
                         String defaultValue, JsPromptResult result) {
-            if (!"ksg-android:autofill-ok".equals(message) || !isCrm(Uri.parse(url))) return false;
+            if (!isCrm(Uri.parse(url))) return false;
+            if ("ksg-android:open-pdf".equals(message)) {
+                result.confirm("");
+                try {
+                    JSONObject document = new JSONObject(defaultValue);
+                    String id = document.getString("id");
+                    if (!id.matches("[0-9a-fA-F-]{36}")) throw new JSONException("Invalid document ID");
+                    String pdfUrl = HOME + "api/documents/" + id + "/preview";
+                    String cookies = CookieManager.getInstance().getCookie(pdfUrl);
+                    new PdfViewer(MainActivity.this, document.getString("name")).open(pdfUrl, cookies);
+                } catch (JSONException error) {
+                    Toast.makeText(MainActivity.this, "Не удалось открыть PDF", Toast.LENGTH_SHORT).show();
+                }
+                return true;
+            }
+            if (!"ksg-android:autofill-ok".equals(message)) return false;
             AutofillManager manager = getSystemService(AutofillManager.class);
             if (manager != null && manager.isEnabled()) manager.commit();
             result.confirm("");
