@@ -1,1 +1,44 @@
-<!doctype html><html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>КСГ — рабочее место экспедитора</title><link rel="stylesheet" href="style.css"><body class="locked"><section id="authScreen" aria-live="polite"></section><aside><div class="logo">К<span>С</span>Г <small>ЛОГИСТИКА</small></div><div class="space">РАБОЧЕЕ ПРОСТРАНСТВО</div><nav></nav><div class="sidefoot"><b>Москва · вся Россия</b><p>10 / 20 тонн · без своего парка</p><span class="dot"></span> Общая база команды</div></aside><main><header><div>Ключевые системы грузоперевозок</div><span id="accountBar"></span></header><div id="app"></div><footer><span id="syncStatus">Подключение к общей базе…</span> <button onclick="refreshWorkspace()">Обновить</button> <button onclick="backup()">Экспорт данных ↓</button> <label class="import">Импорт<input type="file" accept="application/json" onchange="restore(event)" hidden></label></footer></main><dialog id="modal"></dialog><div id="toast"></div><script src="app.js"></script><script src="documents.js"></script><script src="routes.js"></script><script src="crm.js"></script><script src="contracts.js"></script><script src="auth.js"></script></body></html>
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>КСГ — рабочее место экспедитора</title>
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22><text y=%22.9em%22 font-size=%2290%22>🚚</text></svg>">
+  <link rel="stylesheet" href="style.css">
+  <script src="auth.js" defer></script>
+  <script src="app.js" defer></script>
+  <script src="documents.js" defer></script>
+  <script src="routes.js" defer></script>
+  <script src="crm.js" defer></script>
+  <script src="contracts.js" defer></script>
+</head>
+<body class="locked">
+<section id="authScreen" aria-live="polite"></section>
+<aside>
+  <div class="logo">К<span>С</span>Г <small>ЛОГИСТИКА</small></div>
+  <div class="space">РАБОЧЕЕ ПРОСТРАНСТВО</div>
+  <nav></nav>
+  <div class="sidefoot">
+    <b>Москва · вся Россия</b>
+    <p>10 / 20 тонн · без своего парка</p>
+    <span class="dot"></span> Общая база команды
+  </div>
+</aside>
+<main>
+  <header>
+    <div>Ключевые системы грузоперевозок</div>
+    <span id="accountBar"></span>
+  </header>
+  <div id="app"></div>
+  <footer>
+    <span id="syncStatus">Подключение к общей базе…</span>
+    <button onclick="refreshWorkspace()">Обновить</button>
+    <button onclick="backup()">Экспорт данных ↓</button>
+    <label class="import">Импорт<input type="file" accept="application/json" onchange="restore(event)" hidden></label>
+  </footer>
+</main>
+<dialog id="modal"></dialog>
+<div id="toast"></div>
+</body>
+</html>
