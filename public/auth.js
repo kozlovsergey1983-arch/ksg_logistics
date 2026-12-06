@@ -43,22 +43,73 @@ boot();
 
 
 function excelImportForm(){
- show(`<h2>Импорт контрагентов из Excel</h2><p>Файл .xlsx до 5 МБ. Первая строка — заголовки, обязательный столбец «Компания» или «Название». Существующие записи сохраняются. Совпадения по ИНН, а без ИНН — по названию, пропускаются.</p><form id="excelForm"><label>Excel-файл<input name="file" type="file" accept=".xlsx" required></label><p id="excelError" role="alert"></p><div id="excelPreview"></div><div class="actions"><button type="button" onclick="closeModal()">Закрыть</button><button class="primary" id="excelSubmit">Проверить файл</button></div></form>`);
+ show(`<h2>Импорт контрагентов из Excel</h2><p>Файл .xlsx до 5 МБ. Первая строка — заголовки, обязательный столбец «Компания» или «Название». Существующие записи сохраняются. Совпадения по ИНН, а без ИНН — по названию, пропускаются.</p><form id="excelForm"><label>Excel-файл<input name="file" type="file" accept=".xlsx" required></label><label><input type="checkbox" name="checkAddresses"> Проверить адреса через DaData перед импортом</label><p id="excelError" role="alert"></p><div id="excelPreview"></div><div class="actions"><button type="button" onclick="closeModal()">Закрыть</button><button class="primary" id="excelSubmit">Проверить файл</button></div></form>`);
  const f=$('#excelForm');let checked=null,checkedFile=null;
- f.file.onchange=()=>{checked=null;checkedFile=null;$('#excelPreview').textContent='';$('#excelSubmit').textContent='Проверить файл'};
+ const button=f.querySelector('#excelSubmit'), preview=f.querySelector('#excelPreview'), errorBox=f.querySelector('#excelError');
+ const checkAddresses=f.elements.checkAddresses;
+ f.file.onchange=checkAddresses.onchange=()=>{
+  checked=null;checkedFile=null;preview.replaceChildren();button.textContent='Проверить файл';button.disabled=false;
+ };
  f.onsubmit=async event=>{
   event.preventDefault();if(busy)return toast('Дождись завершения сохранения');
   const file=f.file.files[0];if(!file)return;
   if(file.size>5*1024*1024){$('#excelError').textContent='Файл должен быть не больше 5 МБ';return}
   const commit=checked!==null&&checkedFile===file;
-  const body=new FormData();body.append('file',file);body.append('mode',commit?'commit':'preview');if(commit)body.append('revision',checked.revision);
-  busy=true;$('#excelSubmit').disabled=true;f.file.disabled=true;$('#excelError').textContent='';
+  const body=new FormData();body.append('file',file);body.append('mode',commit?'commit':'preview');if(commit){
+   body.append('revision',checked.revision);
+   if(checked.addresses)body.append('addresses',JSON.stringify(checked.addresses));
+  }
+  busy=true;button.disabled=true;f.file.disabled=true;checkAddresses.disabled=true;errorBox.textContent='';
   try{
    const response=await fetch('/api/import/excel',{method:'POST',credentials:'same-origin',headers:{'X-CSRF-Token':csrf},body});
    const r=await response.json();if(!response.ok)throw Error(r.error||'Ошибка импорта');
    if(commit){closeModal();await loadState();page='Контрагенты';render();toast(`Добавлено: ${r.added}. Пропущено: ${r.skipped}`)}
-   else{checked=r;checkedFile=file;$('#excelPreview').innerHTML=`<p>Всего: ${r.total}. Будет добавлено: ${r.added}. Совпадений: ${r.skipped}.</p><p>Первые ${r.preview.length} новых компаний:</p>${r.preview.map(p=>`<p><b>${esc(p.name)}</b> · ${esc(p.inn)} · ${esc(p.phone)}</p>`).join('')}<p>Дополнительные сведения из всех столбцов сохранятся в истории компании.</p>`;$('#excelSubmit').textContent=r.added?'Добавить в общую базу':'Новых компаний нет';$('#excelSubmit').disabled=!r.added}
-  }catch(e){checked=null;checkedFile=null;$('#excelError').textContent=e.message;$('#excelSubmit').textContent='Проверить файл'}
-  finally{busy=false;f.file.disabled=false;if($('#excelSubmit'))$('#excelSubmit').disabled=checked!==null&&!checked.added}
+   else{
+    const lookup=checkAddresses.checked?await checkExcelAddresses(f,r.addressRows,preview):null;
+    if(!f.isConnected||!f.closest('dialog')?.open)return;
+    checked=r;checkedFile=file;
+    if(lookup)checked.addresses=lookup.addresses;
+    preview.innerHTML=`<p>Всего: ${r.total}. Будет добавлено: ${r.added}. Совпадений: ${r.skipped}.</p>
+     <p>Первые ${r.preview.length} новых компаний:</p>${r.preview.map(p=>`<p><b>${esc(p.name)}</b> · ${esc(p.inn)} · ${esc(p.phone)}</p>`).join('')}
+     <p>Дополнительные сведения из всех столбцов сохранятся в истории компании.</p>`;
+    if(lookup){
+     const unresolved=r.addressRows.flatMap(row=>[row.address,row.warehouseAddress]
+      .filter(address=>address&&!Object.hasOwn(lookup.addresses,address)).map(address=>row.name+' — '+address));
+     preview.insertAdjacentHTML('beforeend',`<p>Однозначных адресов: ${Object.keys(lookup.addresses).length}. Требуют уточнения: ${unresolved.length}. ${esc(lookup.message)}</p>`+
+      (unresolved.length?`<details><summary>Посмотреть адреса для уточнения</summary><ul>${unresolved.map(address=>`<li>${esc(address)}</li>`).join('')}</ul></details><p>Эти адреса будут импортированы как в Excel.</p>`:''));
+    }
+    button.textContent=r.added?'Добавить в общую базу':'Новых компаний нет';
+   }
+  }catch(error){checked=null;checkedFile=null;errorBox.textContent=error.message;button.textContent='Проверить файл'}
+  finally{busy=false;f.file.disabled=false;checkAddresses.disabled=false;button.disabled=checked!==null&&!checked.added}
+
  };
+}
+
+
+async function checkExcelAddresses(form,rows,preview){
+ const addresses=Object.create(null);
+ const unique=[...new Set(rows.flatMap(row=>[row.address,row.warehouseAddress]).filter(Boolean))];
+ const comparable=text=>text.toLocaleLowerCase('ru-RU').replaceAll('ё','е')
+  .replace(/(?:^|[ ,])(?:г|ул|д)\.?(?=[ ,])/g,' ').replace(/[.,\s]+/g,' ').trim();
+ let message='';
+ for(const [index,address] of unique.entries()){
+  if(!form.isConnected||!form.closest('dialog')?.open)break;
+  if(address.length<3||address.length>500)continue;
+  preview.textContent=`Проверяем адреса в DaData: ${index+1} из ${unique.length}…`;
+  try{
+   const {suggestions}=await api('/address-lookup','POST',{query:address});
+   const source=comparable(address);
+   const matches=suggestions.filter(option=>{
+    const label=comparable(option.label.replace(/^\d{6},\s*/,''));
+    return option.house&&(label===source||label.endsWith(' '+source));
+   });
+   if(matches.length===1)addresses[address]={label:matches[0].label,city:matches[0].city};
+  }catch(error){
+   message=error.message;
+   if([401,403,502,503].includes(error.status))break;
+  }
+  if(index<unique.length-1)await new Promise(resolve=>setTimeout(resolve,1050));
+ }
+ return {addresses,message};
 }

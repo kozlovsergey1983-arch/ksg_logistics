@@ -60,7 +60,9 @@ def read_contacts(stream):
         book.close()
 
 
-def merge_contacts(data, rows):
+def merge_contacts(data, rows, addresses=None):
+    addresses = addresses or {}
+    address_rows = []
     keys = [partner_keys(p) for p in data['partners']]
     inns = {inn for inn, _ in keys if inn}
     names = {name for _, name in keys}
@@ -74,12 +76,20 @@ def merge_contacts(data, rows):
             skipped += 1
             continue
         pid = str(uuid.uuid4())
+        street = row.get('Юридический адрес') or row.get('Адрес') or ''
+        warehouse = row.get('Адрес склада') or ''
+        if street or warehouse:
+            address_rows.append(dict(name=name, address=street, warehouseAddress=warehouse))
+        address = addresses.get(street, {})
+        warehouse_address = addresses.get(warehouse, {})
         details = '\n'.join(f'{k}: {v}' for k, v in row.items() if v and k != '№')
         if len(details) > 50000:
             raise ValueError('Слишком много текста в строке компании')
         data['partners'].append(dict(id=pid, name=name, inn=inn, role='Грузоотправитель',
             phone=row.get('Телефон', ''), email=row.get('Email', ''), contact=row.get('Контактное лицо', ''),
-            city=row.get('Город / район', ''), industry=row.get('Отрасль', ''), website=row.get('Сайт', ''),
+            address=address.get('label', street),
+            warehouseAddress=warehouse_address.get('label', warehouse),
+            city=row.get('Город / район') or address.get('city', ''), industry=row.get('Отрасль', ''), website=row.get('Сайт', ''),
             checked='', result='', docs=[]))
         data['notes'].insert(0, dict(id=str(uuid.uuid4()), partner=pid,
             date=datetime.now(timezone.utc).isoformat(), text='Импорт из Excel\n' + details))
@@ -91,4 +101,4 @@ def merge_contacts(data, rows):
         added += 1
         if len(preview) < 10:
             preview.append(dict(name=name, inn=inn, phone=row.get('Телефон', '')))
-    return dict(added=added, skipped=skipped, total=len(rows), preview=preview)
+    return dict(added=added, skipped=skipped, total=len(rows), preview=preview, addressRows=address_rows)

@@ -189,7 +189,7 @@ def register_contracts(app, db, admin, audit):
         template, partner, deal = (data.get(k, '') for k in ('template', 'partner', 'deal'))
         if any(not isinstance(x, str) or len(x) > 100 for x in (template, partner, deal)):
             abort(400)
-        terms = {k: data.get(k, '') for k in ('route', 'rate', 'cargo', 'payment')}
+        terms = {k: data.get(k, '') for k in ('route', 'rate', 'cargo', 'payment', 'loadingAddress', 'unloadingAddress')}
         if any(not isinstance(x, str) or len(x) > 2000 or re.search(r'[\x00-\x1f]', x) for x in terms.values()):
             abort(400, 'Проверь условия договора')
         with db() as q:
@@ -203,6 +203,12 @@ def register_contracts(app, db, admin, audit):
                 abort(409, 'Контрагент находится в архиве')
             if linked_deal and linked_deal.get('partnerId') and linked_deal['partnerId'] != partner:
                 abort(400, 'Выбери контрагента сделки')
+            if linked_deal:
+                for key in ('loadingAddress', 'unloadingAddress'):
+                    if key not in data:
+                        terms[key] = str(linked_deal.get(key) or '')
+            if not terms['route'] and terms['loadingAddress'] and terms['unloadingAddress']:
+                terms['route'] = terms['loadingAddress'] + ' → ' + terms['unloadingAddress']
             company, _ = company_details(q)
             if not str(counterparty.get('inn') or '').strip():
                 abort(409, 'Укажи ИНН в карточке контрагента')

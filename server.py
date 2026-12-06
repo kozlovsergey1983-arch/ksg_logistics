@@ -22,7 +22,7 @@ from excel_import import read_contacts, merge_contacts
 
 from documents import DOCUMENT_SCHEMA, register_documents
 
-from route_service import ROUTE_SCHEMA, register_routes, validate_item_locations
+from route_service import ROUTE_SCHEMA, register_routes, validate_item_locations, location_token
 
 from flask import Flask, Response, abort, g, jsonify, request, send_from_directory, session
 from werkzeug.exceptions import HTTPException
@@ -580,13 +580,27 @@ def create_app(config=None):
             rows = read_contacts(upload.stream)
         except Exception as exc:
             abort(400, str(exc) if isinstance(exc, ValueError) else 'Не удалось прочитать Excel-файл')
+        addresses = {}
+        if mode == 'commit' and request.form.get('addresses'):
+            try:
+                addresses = json.loads(request.form['addresses'])
+                if not isinstance(addresses, dict) or len(addresses) > 20000:
+                    raise ValueError
+                for source, value in addresses.items():
+                    if not 3 <= len(source) <= 500 or not isinstance(value, dict):
+                        raise ValueError
+                    label, city = value.get('label'), value.get('city')
+                    if not isinstance(label, str) or not 1 <= len(label) <= 500 or not isinstance(city, str) or len(city) > 500:
+                        raise ValueError
+            except (ValueError, TypeError):
+                abort(400, 'Не удалось прочитать результаты проверки адресов')
         with db() as q:
             row = q('SELECT revision,data FROM workspace WHERE id=1').fetchone()
             if mode == 'commit' and request.form.get('revision') != str(row['revision']):
                 abort(409, 'База изменилась. Повтори предварительный просмотр импорта')
             data = normalize_partners(json.loads(row['data']))
             try:
-                result = merge_contacts(data, rows)
+                result = merge_contacts(data, rows, addresses)
             except ValueError as exc:
                 abort(400, str(exc))
             validate_state(data)
@@ -727,6 +741,33 @@ def create_app(config=None):
         except (OSError, ValueError, TypeError, AttributeError):
             abort(502, 'Не удалось получить реквизиты. Используй интернет-поиск.')
 
+    @app.post('/api/address-lookup')
+    def address_lookup():
+        query = request.json.get('query', '')
+        if not isinstance(query, str) or not 3 <= len(query.strip()) <= 500:
+            abort(400, 'Введи адрес длиной от 3 до 500 символов')
+        suggestions = dadata_suggestions(query.strip(), 'suggest/address', 'address_lookup_at')
+        addresses = []
+        for item in suggestions:
+            data = item.get('data') if isinstance(item, dict) else None
+            if not isinstance(data, dict):
+                continue
+            label = item.get('unrestricted_value') or item.get('value')
+            if not isinstance(label, str) or not 1 <= len(label) <= 500:
+                continue
+            locality = data.get('settlement_with_type') or data.get('city_with_type') or data.get('area_with_type')
+            address = dict(label=label, city=locality if isinstance(locality, str) else '',
+                           house=bool(data.get('house')), token='')
+            try:
+                quality = str(data.get('qc_geo'))
+                if quality in ('0', '1', '2') or (quality in ('3', '4') and not data.get('street') and not data.get('house')):
+                    address['token'] = location_token(app, dict(label=label,
+                        lat=float(data['geo_lat']), lon=float(data['geo_lon'])))
+            except (KeyError, ValueError, TypeError):
+                pass
+            addresses.append(address)
+        return jsonify(suggestions=addresses)
+
     @app.post('/api/company-lookup')
     def company_lookup():
         query = (request.get_json() or {}).get('query', '')
@@ -750,6 +791,13 @@ def create_app(config=None):
                        'inn': data.get('inn') or '', 'kpp': data.get('kpp') or '',
                        'ogrn': data.get('ogrn') or '', 'address': address.get('value') or ''}
             if all(isinstance(v, str) for v in company.values()) and company['name'] and company['inn']:
+                state = data.get('state')
+                status = state.get('status') if isinstance(state, dict) else None
+                company['registryStatus'] = {
+                    'ACTIVE': 'Действующая', 'LIQUIDATING': 'В процессе ликвидации',
+                    'LIQUIDATED': 'Ликвидирована', 'REORGANIZING': 'В процессе реорганизации',
+                    'BANKRUPT': 'Банкротство',
+                }.get(status, '') if isinstance(status, str) else ''
                 companies.append(company)
         return jsonify(companies=companies)
 

@@ -59,7 +59,7 @@ async function contractStatus(select, id, expected) {
 function templateUploadForm() {
     form('Новый шаблон Word', field('name', 'Название') +
         '<label>Шаблон<input name="file" type="file" accept=".docx" required></label>' +
-        '<p>Поля в Word оформляются как {{number}}, {{company.name}}, {{partner.inn}}, {{route}}, {{rate}}, {{cargo}} и {{payment}}.</p>',
+        '<p>Поля в Word оформляются как {{number}}, {{company.name}}, {{partner.inn}}, {{route}}, {{loadingAddress}}, {{unloadingAddress}}, {{rate}}, {{cargo}} и {{payment}}.</p>',
     'uploadContractTemplate(this)');
 }
 
@@ -89,11 +89,16 @@ async function contractForm(partner = '', deal = '') {
             <button type="button" data-contract-partner onclick="openContractPartner(this.form)">Открыть карточку</button>
             <small data-contract-inn aria-live="polite"></small></div>
             <label>Сделка<select name="deal" onchange="contractDealChanged(this.form)">${options([['', 'Без сделки'], ...db.deals.map(d => [d.id, d.name])], deal)}</select></label>` +
-            field('route', 'Маршрут', selected?.name) + field('rate', 'Ставка', selected?.client) +
+            field('route', 'Маршрут', selected?.name) + routeAddressFields(selected) + field('rate', 'Ставка', selected?.client) +
             field('cargo', 'Груз', selected?.cargo) + field('payment', 'Условия оплаты', selected?.details) +
             (currentUser.role !== 'member' ? '<div><button type="button" onclick="companyDetailsForm(this.form)">Реквизиты КСГ</button></div>' : ''),
             'saveContract(this)');
-        refreshContractPartner($('#modal form'));
+        const editor = $('#modal form');
+        refreshContractPartner(editor);
+        prepareTransferAddresses(editor);
+        for (const name of ['loadingAddress', 'unloadingAddress']) {
+            editor.elements[name].dataset.dealAddress = editor.elements[name].value;
+        }
     } catch (error) {
         toast(error.message);
     }
@@ -180,6 +185,13 @@ function contractDealChanged(form) {
     refreshContractPartner(form);
     for (const [field, value] of Object.entries({route: deal.name, rate: deal.client, cargo: deal.cargo, payment: deal.details})) {
         if (!form.elements[field].value) form.elements[field].value = value ?? '';
+    }
+    for (const name of ['loadingAddress', 'unloadingAddress']) {
+        const input = form.elements[name];
+        if (!input.value || input.value === input.dataset.dealAddress) {
+            input.value = deal[name] || '';
+            input.dataset.dealAddress = input.value;
+        }
     }
 }
 

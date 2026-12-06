@@ -2,17 +2,17 @@ const routeEstimates=new Map(),routePending=new Map(),routeErrors=new Map();
 let routeQueue=[],routeQueueActive=false,routeFormTimer=null,routeFormTicket=0;
 function routeKey(item){return [String(item.from||'').trim().toLowerCase().replace(/\s+/g,' '),String(item.to||'').trim().toLowerCase().replace(/\s+/g,' '),item.fromLocation||'',item.toLocation||''].join('\n')}
 function routeDistanceText(item){
- if(!hasSelectedCities(item))return 'Выберите города из подсказок';
+ if(!hasSelectedCities(item))return 'Выбери адреса с координатами';
  const value=routeEstimates.get(routeKey(item))?.distanceKm??item.distanceKm;
  return value===undefined||value===null||value===''?'Расчёт расстояния…':Number(value).toLocaleString('ru-RU',{maximumFractionDigits:1})+' км по дороге';
 }
 function itemRouteInfo(item){
- if(!hasSelectedCities(item))return `<small>Нужно уточнить города</small><button type="button" class="route-map-button" onclick="itemForm('${item.id}')">Выбрать города</button>`;
+ if(!hasSelectedCities(item))return `<small>Нужно уточнить адреса</small><button type="button" class="route-map-button" onclick="itemForm('${item.id}')">Уточнить адреса</button>`;
  const error=routeErrors.get(routeKey(item));
  return `<small class="route-distance">${esc(error?'Не удалось рассчитать':routeDistanceText(item))}</small><button type="button" class="route-map-button" onclick="showItemRoute('${item.id}')">Карта</button>${error?` <button type="button" class="route-map-button" onclick="retryItemRoute('${item.id}')">Повторить расчёт</button>`:''}`;
 }
 async function estimateRoute(item){
- if(!hasSelectedCities(item))throw Error('Выбери оба города из подсказок');
+ if(!hasSelectedCities(item))throw Error('Выбери оба адреса с координатами');
  const key=routeKey(item);if(routeEstimates.has(key))return routeEstimates.get(key);
  if(routePending.has(key))return routePending.get(key);
  const pending=api('/routes/estimate','POST',{from:item.from,to:item.to,fromLocation:item.fromLocation,toLocation:item.toLocation}).then(result=>{routeEstimates.set(key,result);routeErrors.delete(key);return result}).finally(()=>routePending.delete(key));
@@ -40,30 +40,53 @@ function prepareRouteForm(item={}){
  for(const name of ['from','to'])setupCityPicker(form,name,item[name+'Location']||'');
  form.dataset.routeKey='';
  if(hasSelectedCities(formRoute(form)))calculateFormRoute(form);
- else form.querySelector('#routeEstimateStatus').textContent='Выберите оба населённых пункта из подсказок. Затем расстояние рассчитается автоматически.';
+ else form.querySelector('#routeEstimateStatus').textContent='Выбери адреса из подсказок для расчёта расстояния или введи их вручную.';
 }
 function setupCityPicker(form,name,token){
- const input=form.elements[name],label=input.parentElement;
- const hidden=document.createElement('input');hidden.type='hidden';hidden.name=name+'Location';hidden.value=token;form.append(hidden);
+ const hidden=document.createElement('input');
+ hidden.type='hidden';hidden.name=name+'Location';hidden.value=token;form.append(hidden);
+ const reset=()=>{
+  routeFormTicket++;clearTimeout(routeFormTimer);form.dataset.routeKey='';
+  form.elements.distanceKm.value='';
+  form.querySelector('#routeEstimateStatus').textContent='Выбери адреса с координатами для расчёта или сохрани заявку с адресами вручную.';
+ };
+ setupAddressPicker(form,name,option=>{
+  hidden.value=option.token||'';
+  reset();
+  if(hasSelectedCities(formRoute(form)))calculateFormRoute(form);
+ },()=>{hidden.value='';reset();},true);
+}
+
+function setupAddressPicker(form,name,onChoose=()=>{},onEdit=()=>{},cityFallback=false){
+ const input=form.elements.namedItem(name),label=input.parentElement;
  label.classList.add('city-picker');
- const list=document.createElement('div');list.id='city-list-'+name;list.className='city-options';list.setAttribute('role','listbox');list.hidden=true;label.append(list);
- input.autocomplete='off';input.setAttribute('aria-label',name==='from'?'Откуда':'Куда');input.setAttribute('role','combobox');input.setAttribute('aria-autocomplete','list');input.setAttribute('aria-controls',list.id);input.setAttribute('aria-expanded','false');
+ const list=document.createElement('div');list.id='address-list-'+name;list.className='city-options';list.setAttribute('role','listbox');list.hidden=true;label.append(list);
+ input.autocomplete='off';input.setAttribute('role','combobox');input.setAttribute('aria-autocomplete','list');input.setAttribute('aria-controls',list.id);input.setAttribute('aria-expanded','false');
  let timer=null,ticket=0,options=[],active=-1;
  const close=()=>{list.hidden=true;input.setAttribute('aria-expanded','false');input.removeAttribute('aria-activedescendant');active=-1};
  const message=text=>{list.replaceChildren();const p=document.createElement('div');p.className='city-message';p.textContent=text;list.append(p);list.hidden=false;input.setAttribute('aria-expanded','true')};
- const choose=option=>{ticket++;clearTimeout(timer);input.value=option.label;hidden.value=option.token;close();clearTimeout(routeFormTimer);routeFormTicket++;form.elements.distanceKm.value='';form.dataset.routeKey='';if(hasSelectedCities(formRoute(form)))calculateFormRoute(form);else form.querySelector('#routeEstimateStatus').textContent='Теперь выберите второй город из подсказок.'};
+ const choose=option=>{ticket++;clearTimeout(timer);input.value=option.label;close();onChoose(option);};
  const search=async(value,version)=>{
   if(!form.isConnected||!$('#modal').open||version!==ticket)return;
-  message('Поиск населённых пунктов…');
-  try{const result=await api('/places?query='+encodeURIComponent(value));if(version!==ticket||input.value.trim()!==value||!form.isConnected||!$('#modal').open)return;
+  message('Поиск адресов…');
+  try{let result;
+   try{result=await api('/address-lookup','POST',{query:value});result.attribution='DaData';}
+   catch(error){
+    if(!cityFallback||![502,503].includes(error.status))throw error;
+    result=await api('/places?query='+encodeURIComponent(value));
+   }
+   if(cityFallback&&result.attribution==='DaData'&&!result.suggestions.length){
+    result=await api('/places?query='+encodeURIComponent(value));
+   }
+   if(version!==ticket||input.value.trim()!==value||!form.isConnected||!$('#modal').open)return;
    options=result.suggestions;active=-1;list.replaceChildren();
-   if(!options.length)return message('Населённые пункты не найдены. Уточните название, страну или регион.');
+   if(!options.length)return message('Адреса не найдены. Уточни запрос или введи адрес вручную.');
    options.forEach((option,index)=>{const button=document.createElement('button');button.type='button';button.id=list.id+'-'+index;button.setAttribute('role','option');button.setAttribute('aria-selected','false');button.textContent=option.label;button.addEventListener('mousedown',event=>event.preventDefault());button.addEventListener('click',()=>choose(option));list.append(button)});
-   const credit=document.createElement('small');credit.className='city-credit';credit.textContent='© OpenStreetMap / Photon';list.append(credit);list.hidden=false;input.setAttribute('aria-expanded','true');
+   const credit=document.createElement('small');credit.className='city-credit';credit.textContent=result.attribution||'DaData';list.append(credit);list.hidden=false;input.setAttribute('aria-expanded','true');
   }catch(e){if(version!==ticket||!form.isConnected)return;message(e.status===429?'Поиск выполняется…':e.message);if(e.status===429)timer=setTimeout(()=>search(value,version),1300)}
  };
- input.addEventListener('input',()=>{clearTimeout(timer);ticket++;options=[];hidden.value='';routeFormTicket++;clearTimeout(routeFormTimer);form.dataset.routeKey='';form.elements.distanceKm.value='';form.querySelector('#routeEstimateStatus').textContent='Выберите города из подсказок — расстояние рассчитается автоматически.';const value=input.value.trim();if(value.length<2){close();return}const version=ticket;timer=setTimeout(()=>search(value,version),500)});
- input.addEventListener('focus',()=>{if(!hidden.value&&input.value.trim().length>=2){clearTimeout(timer);const version=++ticket;timer=setTimeout(()=>search(input.value.trim(),version),200)}});
+ input.addEventListener('input',()=>{clearTimeout(timer);ticket++;options=[];close();onEdit();const value=input.value.trim();if(value.length<3)return;const version=ticket;timer=setTimeout(()=>search(value,version),480)});
+ input.addEventListener('focus',()=>{if(input.value.trim().length>=3){clearTimeout(timer);const version=++ticket;timer=setTimeout(()=>search(input.value.trim(),version),300)}});
  input.addEventListener('blur',()=>{clearTimeout(timer);ticket++;setTimeout(close,150)});
  input.addEventListener('keydown',event=>{
   if(event.key==='Escape'){ticket++;clearTimeout(timer);close();event.preventDefault();return}
@@ -86,12 +109,11 @@ async function saveRoutedItem(form,id){
  button.disabled=true;clearTimeout(routeFormTimer);
  try{
   const original=values(form);if(!original.from||!original.to||!original.name)return toast('Укажи маршрут и компанию');
-  if(!hasSelectedCities(original))return toast('Выбери оба города из выпадающих подсказок');
-  if(form.dataset.routeKey!==routeKey(original))await calculateFormRoute(form);
+  if(hasSelectedCities(original)&&form.dataset.routeKey!==routeKey(original))await calculateFormRoute(form);
   if(!form.isConnected)return;
   const v=values(form);if(form.dataset.routeKey!==routeKey(v))v.distanceKm='';
   const saved={...db.items.find(i=>i.id===id),...v,id:id||uid(),kind:v.kind==='Груз'?'cargo':'truck'};
-  if(!saved.distanceKm&&saved.distanceKm!==0)toast('Заявка сохранится без расстояния. Расчёт повторится в списке');
+  if(!saved.distanceKm&&saved.distanceKm!==0)toast('Заявка сохранится без расстояния. Для расчёта выбери адреса с координатами');
   await put('items',saved);
  }finally{button.disabled=false}
 }
