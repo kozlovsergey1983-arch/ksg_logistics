@@ -133,7 +133,88 @@ function partnerRows(q=''){
  });
  $('#partners').innerHTML=rows.map(p=>`<div class="card"><span class="badge gray">${esc(partnerRole(p))}</span><h3>${esc(p.name)}</h3>${partnerWorkInfo(p)}${partnerDeletionInfo(p)}<p>ИНН: ${esc(p.inn)||'не указан'}<br>${esc(p.contact)} · ${esc(p.phone)}</p><span class="badge amber">${(p.docs||[]).length} / ${docs.length} пунктов</span><p>${esc(p.result||'Результат проверки не записан')}</p><div class="actions"><button onclick="partnerForm('${p.id}')">Карточка и история →</button>${partnerWorkControls(p)}</div>${partnerDeletionButtons(p)}</div>`).join('')||'<div class="empty">Нет контрагентов по выбранному фильтру</div>';
 }
-function partnerForm(id, fromContract=false){let p=db.partners.find(p=>p.id===id)||{};form('Карточка контрагента',field('name','Название',p.name)+select('role','Тип контрагента',['Грузоотправитель','Перевозчик','Оба'],partnerRole(p))+field('inn','ИНН',p.inn)+field('contact','Контактное лицо',p.contact)+field('phone','Основной телефон',p.phone,'tel')+field('kpp','КПП',p.kpp)+field('ogrn','ОГРН / ОГРНИП',p.ogrn)+field('address','Юридический адрес',p.address)+field('bank','Банк',p.bank)+field('bik','БИК',p.bik)+field('account','Расчётный счёт',p.account)+field('correspondentAccount','Корреспондентский счёт',p.correspondentAccount)+extraContactFields(p)+field('email','Почта',p.email,'email')+field('city','Город / район',p.city)+field('industry','Отрасль',p.industry)+field('website','Сайт',p.website)+field('checked','Дата проверки',p.checked,'date')+field('result','Результат и ссылки на проверку',p.result)+`<div style="grid-column:1/-1"><h3>Чек-лист документов</h3>${partnerDeletionInfo(p)}${id&&!fromContract?partnerDeletionButtons(p):''}${docs.map((d,i)=>`<label class="row"><span>${d}</span><input name="doc${i}" type="checkbox" ${(p.docs||[]).includes(i)?'checked':''}></label>`).join('')}<p>Отметки заполняются вручную и не подтверждают подлинность.</p>${id&&!fromContract?`<button type="button" onclick="noteForm('${id}')">Записать контакт / заметку</button> <button type="button" onclick="contractRegister('partners','${id}')">Договоры</button>`:''}${id?`<h3>История</h3>${history(id)}`:''}</div>`,`savePartner(this,'${id||''}')`)}function savePartner(f,id){let v=values(f);const contacts=[...f.querySelectorAll('.extra-contact')].map(el=>Object.fromEntries([...el.querySelectorAll('input')].map(x=>[x.dataset.key,x.value.trim()]))).filter(x=>x.phone);v.extraPhones=JSON.stringify(contacts);v.name=v.name.trim();if(!v.name)return toast('Укажи название');put('partners',{...db.partners.find(p=>p.id===id),...v,id:id||uid(),docs:docs.map((_,i)=>i).filter(i=>v['doc'+i])})}
+function partnerForm(id, fromContract=false){let p=db.partners.find(p=>p.id===id)||{};form('Карточка контрагента',field('name','Название',p.name)+select('role','Тип контрагента',['Грузоотправитель','Перевозчик','Оба'],partnerRole(p))+`<div>${field('inn','ИНН',p.inn)}<button type="button" data-partner-lookup>Дополнить по ИНН</button><div class="help" role="status" data-partner-lookup-status></div><div data-partner-lookup-results></div></div>`+field('contact','Контактное лицо',p.contact)+field('phone','Основной телефон',p.phone,'tel')+field('kpp','КПП',p.kpp)+field('ogrn','ОГРН / ОГРНИП',p.ogrn)+field('address','Юридический адрес',p.address)+field('bank','Банк',p.bank)+field('bik','БИК',p.bik)+field('account','Расчётный счёт',p.account)+field('correspondentAccount','Корреспондентский счёт',p.correspondentAccount)+extraContactFields(p)+field('email','Почта',p.email,'email')+field('city','Город / район',p.city)+field('industry','Отрасль',p.industry)+field('website','Сайт',p.website)+field('checked','Дата проверки',p.checked,'date')+field('result','Результат и ссылки на проверку',p.result)+`<div style="grid-column:1/-1"><h3>Чек-лист документов</h3>${partnerDeletionInfo(p)}${id&&!fromContract?partnerDeletionButtons(p):''}${docs.map((d,i)=>`<label class="row"><span>${d}</span><input name="doc${i}" type="checkbox" ${(p.docs||[]).includes(i)?'checked':''}></label>`).join('')}<p>Отметки заполняются вручную и не подтверждают подлинность.</p>${id&&!fromContract?`<button type="button" onclick="noteForm('${id}')">Записать контакт / заметку</button> <button type="button" onclick="contractRegister('partners','${id}')">Договоры</button>`:''}${id?`<h3>История</h3>${history(id)}`:''}</div>`,`savePartner(this,'${id||''}')`);preparePartnerLookup($('#modal form'),!id)}
+function preparePartnerLookup(card,isNew){
+ const inn=card.elements.inn;
+ const button=card.querySelector('[data-partner-lookup]');
+ const status=card.querySelector('[data-partner-lookup-status]');
+ const results=card.querySelector('[data-partner-lookup-results]');
+ const filled=new Map();
+ let timer, request=0, lastLookup=0;
+ const readInn=()=>inn.value.replace(/\s/g,'');
+ inn.inputMode='numeric';
+ const apply=company=>{
+  let count=0;
+  for(const name of ['name','kpp','ogrn','address']){
+   const field=card.elements.namedItem(name);
+   if(company[name]&&!field.value.trim()){
+    field.value=company[name];
+    filled.set(field,field.value);
+    count++;
+   }
+  }
+  results.replaceChildren();
+  status.textContent=count?'Реквизиты заполнены по данным DaData. Проверь их перед сохранением.':'Доступные реквизиты уже заполнены.';
+ };
+ async function lookup(){
+  clearTimeout(timer);
+  const query=readInn();
+  if(!validInn(query)){
+   status.textContent='Укажи корректный ИНН из 10 или 12 цифр.';
+   return;
+  }
+  if(Date.now()-lastLookup<1050){
+   timer=setTimeout(lookup,1050-(Date.now()-lastLookup));
+   return;
+  }
+  inn.value=query;
+  const version=++request;
+  const isCurrent=()=>version===request&&card.isConnected&&card.closest('dialog')?.open&&readInn()===query;
+  lastLookup=Date.now();
+  button.disabled=true;
+  results.replaceChildren();
+  status.textContent='Ищем реквизиты…';
+  try{
+   const {companies}=await companyLookup(query);
+   if(!isCurrent())return;
+   const matches=companies.filter(company=>company.inn===query);
+   const kpp=card.elements.kpp.value.trim();
+   const candidates=kpp?matches.filter(company=>company.kpp===kpp):matches;
+   if(!candidates.length){
+    status.textContent=matches.length?'Не найдено подразделение с указанным КПП. Проверь КПП в карточке.':'Организация с таким ИНН не найдена.';
+   }else if(candidates.length===1){
+    apply(candidates[0]);
+   }else{
+    status.textContent='Выбери нужное подразделение по КПП и адресу.';
+    for(const company of candidates){
+     const choice=document.createElement('button');
+     choice.type='button';
+     choice.textContent=[company.name,company.kpp&&'КПП '+company.kpp,company.address].filter(Boolean).join(' · ');
+     choice.addEventListener('click',()=>{if(isCurrent())apply(company);});
+     results.append(choice);
+    }
+   }
+  }catch(error){
+   if(isCurrent())status.textContent=error.message;
+  }finally{
+   if(isCurrent())button.disabled=false;
+  }
+ }
+ button.addEventListener('click',lookup);
+ inn.addEventListener('input',()=>{
+  clearTimeout(timer);
+  request++;
+  for(const [field,value] of filled){
+   if(field.value===value)field.value='';
+  }
+  filled.clear();
+  results.replaceChildren();
+  button.disabled=false;
+  status.textContent='';
+  if(isNew&&validInn(readInn()))timer=setTimeout(lookup,450);
+ });
+}
+function savePartner(f,id){let v=values(f);const contacts=[...f.querySelectorAll('.extra-contact')].map(el=>Object.fromEntries([...el.querySelectorAll('input')].map(x=>[x.dataset.key,x.value.trim()]))).filter(x=>x.phone);v.extraPhones=JSON.stringify(contacts);v.name=v.name.trim();if(!v.name)return toast('Укажи название');put('partners',{...db.partners.find(p=>p.id===id),...v,id:id||uid(),docs:docs.map((_,i)=>i).filter(i=>v['doc'+i])})}
 function validInn(s){if(!/^\d{10}$|^\d{12}$/.test(s))return false;const c=w=>w.reduce((a,x,i)=>a+x*+s[i],0)%11%10;return s.length===10?c([2,4,10,3,5,9,4,6,8])===+s[9]:c([7,2,4,10,3,5,9,4,6,8])===+s[10]&&c([3,7,2,4,10,3,5,9,4,6,8])===+s[11]}function checkInn(){let s=$('#inn').value.trim();$('#innResult').textContent=validInn(s)?'Контрольные цифры верны. Проверь регистрацию и сведения в источниках ниже.':'Неверная длина, символы или контрольные цифры ИНН.'}
 function dealForm(id){let d=db.deals.find(x=>x.id===id)||{};form('Сделка',field('name','Маршрут / название',d.name)+companyFields(d)+field('client','Ставка клиента, ₽',d.client,'number')+field('carrier','Ставка перевозчика, ₽',d.carrier,'number')+select('status','Статус',stages,d.status)+field('details','Условия оплаты, НДС, документы',d.details)+(id?`<button type="button" onclick="contractRegister('deals','${id}')">Договоры сделки</button>`:''),`saveDeal(this,'${id||''}')`)}function saveDeal(f,id){let v=values(f);if(!v.name)return toast('Укажи маршрут');put('deals',{...db.deals.find(x=>x.id===id),...v,id:id||uid()})}async function changeStage(id,status){const next=structuredClone(db),d=next.deals.find(x=>x.id===id);d.status=status;next.notes.unshift({id:uid(),text:`Сделка «${d.name}»: ${status}`,date:new Date().toISOString(),partner:''});await persist(next);render()}
 function callRows(limit=999){let a=db.calls.filter(c=>callInQueue(c)).filter(c=>page!=='Задачи и звонки'||taskTypeFilter==='Все'||taskType(c)===taskTypeFilter).sort((a,b)=>Number(a.done)-Number(b.done)||(a.date+a.time).localeCompare(b.date+b.time)).slice(0,limit);return a.map(c=>`<div class="row"><div><span class="badge gray">${esc(taskType(c))}</span> <strong>${esc(c.name)}</strong>${c.deletionRequested?' <span class="badge amber">На удаление</span>':''}<small>${esc(c.phone)} · ${esc(c.topic)}${c.deletionRequested?' · Запрос от: '+esc(c.deletionBy||'сотрудник')+(c.deletionReason?' · '+esc(c.deletionReason):''):''}</small></div><div><span class="badge ${!c.done&&c.date<=today()?'amber':'gray'}">${c.done?'Выполнен':esc(c.date+' '+c.time)}</span> <button onclick="callForm('${c.id}')">Изменить</button> <button onclick="finishCall('${c.id}')">${c.done?'Вернуть':'✓ Готово'}</button> ${currentUser.role==='member'?(c.deletionRequested?'<button disabled>Запрос отправлен</button>':'<button onclick="requestCallDeletion(\''+c.id+'\')">Пометить на удаление</button>'):(c.deletionRequested?'<button onclick="cancelCallDeletion(\''+c.id+'\')">Снять пометку</button>':'')+'<button onclick="deleteCall(\''+c.id+'\')">Удалить</button>'}</div></div>`).join('')||'<div class="empty">Нет задач этого типа</div>'}async function finishCall(id){const next=structuredClone(db),c=next.calls.find(x=>x.id===id);c.done=!c.done;if(c.done)next.notes.unshift({id:uid(),date:new Date().toISOString(),partner:c.partner||'',text:`Задача выполнена (${taskType(c)}): ${c.name}. ${c.topic}`});await persist(next);render()}
