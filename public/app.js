@@ -691,9 +691,9 @@ function volumeText(i){return i.volume===undefined||i.volume===null||i.volume===
 
 
 // Company picker shared by Android and web; only explicit selection adds records.
-function companyFields(record={},prefix='partner',label='Клиент / контрагент'){
+function companyFields(record={},prefix='partner',label='Клиент / контрагент',role=prefix==='partner'?'Грузоотправитель':'Перевозчик'){
  const selected=db.partners.find(p=>p.id===record[prefix+'Id']);
- return `<div class="company-picker" data-company-prefix="${prefix}" data-company-role="${prefix==='partner'?'Грузоотправитель':'Перевозчик'}" style="grid-column:1/-1">
+ return `<div class="company-picker" data-company-prefix="${prefix}" data-company-role="${role}" style="grid-column:1/-1">
   <label>${label}<input name="${prefix}" data-company-query maxlength="150" autocomplete="off" value="${esc(selected?.name||record[prefix]||'')}" placeholder="Название или ИНН"></label>
   <input type="hidden" name="${prefix}Id" data-company-id value="${esc(record[prefix+'Id']||'')}">
   <input type="hidden" name="${prefix}Inn" data-company-inn value="${esc(selected?.inn||record[prefix+'Inn']||'')}">
@@ -705,8 +705,8 @@ function companyFields(record={},prefix='partner',label='Клиент / конт
 function companyQuery(box){return box.querySelector('[data-company-query]').value.trim();}
 function companyLocal(box,q){const term=q.toLocaleLowerCase('ru-RU').trim(),digits=term.replace(/\D/g,'');return db.partners.filter(p=>!p.archived&&!p.deletionRequested&&(!term||(p.name||'').toLocaleLowerCase('ru-RU').includes(term)||(digits&&String(p.inn||'').replace(/\D/g,'').includes(digits)))).slice(0,20);}
 function companyResults(box,rows,external=false){box._rows=rows;box._external=external;box.querySelector('.company-results').innerHTML=rows.map((p,i)=>`<button type="button" data-company="pick" data-index="${i}" style="display:block;width:100%;text-align:left;margin:5px 0">${esc(p.name)} · ИНН ${esc(p.inn||'не указан')}${p.address?`<small style="display:block">${esc(p.address)}</small>`:''}${external?' — Добавить и выбрать':''}</button>`).join('')||'<p>В контрагентах совпадений нет. Можно найти компанию в интернете.</p>';}
-function companyChoose(box,p){box.querySelector('[data-company-query]').value=p.name||'';box.querySelector('[data-company-inn]').value=p.inn||'';box.querySelector('[data-company-id]').value=p.id||'';box.dataset.query='';box.querySelector('.company-results').innerHTML='';box.querySelector('.company-message').textContent=p.inn?'ИНН '+p.inn:'';}
-function companyChanged(e){const box=e.target.closest('.company-picker');if(!box||!e.target.matches('[data-company-query]'))return;box._generation=(box._generation||0)+1;box.dataset.query=e.target.value.trim();box.querySelector('[data-company-id]').value='';box.querySelector('[data-company-inn]').value='';box.querySelector('.company-message').textContent='';companyResults(box,companyLocal(box,companyQuery(box)));}
+function companyChoose(box,p){box.querySelector('[data-company-query]').value=p.name||'';box.querySelector('[data-company-inn]').value=p.inn||'';box.querySelector('[data-company-id]').value=p.id||'';box.dataset.query='';box.querySelector('.company-results').innerHTML='';box.querySelector('.company-message').textContent=p.inn?'ИНН '+p.inn:'';box.dispatchEvent(new Event('companychange',{bubbles:true}));}
+function companyChanged(e){const box=e.target.closest('.company-picker');if(!box||!e.target.matches('[data-company-query]'))return;box._generation=(box._generation||0)+1;box.dataset.query=e.target.value.trim();box.querySelector('[data-company-id]').value='';box.querySelector('[data-company-inn]').value='';box.querySelector('.company-message').textContent='';companyResults(box,companyLocal(box,companyQuery(box)));box.dispatchEvent(new Event('companychange',{bubbles:true}));}
 document.addEventListener('input',companyChanged);
 document.addEventListener('focusin',e=>{const box=e.target.closest('.company-picker');if(box&&e.target.matches('[data-company-query]'))companyResults(box,companyLocal(box,e.target.value.trim()));});
 document.addEventListener('click',async e=>{const button=e.target.closest('[data-company]');if(!button)return;const box=button.closest('.company-picker'),message=box.querySelector('.company-message'),q=companyQuery(box);if(box._pending)return;

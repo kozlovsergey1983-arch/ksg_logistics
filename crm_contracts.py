@@ -28,6 +28,11 @@ CONTRACT_SCHEMA = [
 ]
 STATUSES = ('Черновик', 'На согласовании', 'Подписан', 'Аннулирован')
 FIELDS = ('name', 'inn', 'kpp', 'ogrn', 'address', 'bank', 'bik', 'account', 'correspondentAccount')
+PARTY_FIELD_LABELS = {
+    'name': 'Название', 'inn': 'ИНН', 'kpp': 'КПП', 'ogrn': 'ОГРН / ОГРНИП',
+    'address': 'Юридический адрес', 'bank': 'Банк', 'bik': 'БИК',
+    'account': 'Расчётный счёт', 'correspondentAccount': 'Корреспондентский счёт',
+}
 TOKEN = re.compile(r'\{\{\s*([A-Za-z_.]+)\s*\}\}')
 DOCX = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
 
@@ -57,7 +62,8 @@ def open_template(content):
         abort(400, 'Нужен DOCX без макросов, внешних ссылок и активных полей (до 20 МБ после распаковки)')
 
 
-def render_template(doc, values):
+def render_template(doc, values, additional_parties=()):
+    used_fields = set()
     roots = [doc.element]
     roots.extend(part.element for part in doc.part.package.parts
                  if part.content_type.endswith(('.header+xml', '.footer+xml')))
@@ -68,6 +74,7 @@ def render_template(doc, values):
             if '{{' in TOKEN.sub('', text) or '}}' in TOKEN.sub('', text):
                 abort(400, 'Проверь формат подстановок в шаблоне Word')
             for match in reversed(list(TOKEN.finditer(text))):
+                used_fields.add(match[1])
                 if match[1] not in values:
                     abort(400, f'Неизвестное поле шаблона: {match[1]}')
                 position = 0
@@ -79,6 +86,12 @@ def render_template(doc, values):
                         node.text = original[:max(0, match.start()-position)] + replacement + original[max(0, match.end()-position):]
                         node.set('{http://www.w3.org/XML/1998/namespace}space', 'preserve')
                     position = end
+    for prefix, label, party in additional_parties:
+        if party and not any(field.startswith(prefix + '.') for field in used_fields):
+            doc.add_paragraph(label).runs[0].bold = True
+            for field in FIELDS:
+                if party.get(field):
+                    doc.add_paragraph(f'{PARTY_FIELD_LABELS[field]}: {party[field]}')
     stream = io.BytesIO()
     doc.save(stream)
     return stream.getvalue()
@@ -187,7 +200,8 @@ def register_contracts(app, db, admin, audit):
     def generate():
         data = request.json
         template, partner, deal = (data.get(k, '') for k in ('template', 'partner', 'deal'))
-        if any(not isinstance(x, str) or len(x) > 100 for x in (template, partner, deal)):
+        sender_id, recipient_id = (data.get(k, '') for k in ('sender', 'recipient'))
+        if any(not isinstance(x, str) or len(x) > 100 for x in (template, partner, deal, sender_id, recipient_id)):
             abort(400)
         terms = {k: data.get(k, '') for k in ('route', 'rate', 'cargo', 'payment', 'loadingAddress', 'unloadingAddress')}
         if any(not isinstance(x, str) or len(x) > 2000 or re.search(r'[\x00-\x1f]', x) for x in terms.values()):
@@ -195,7 +209,18 @@ def register_contracts(app, db, admin, audit):
         with db() as q:
             tpl = q('SELECT content FROM contract_templates WHERE id=?', (template,)).fetchone()
             workspace = json.loads(q('SELECT data FROM workspace WHERE id=1').fetchone()['data'])
-            counterparty = next((p for p in workspace['partners'] if p['id'] == partner), None)
+            partners = {entry['id']: entry for entry in workspace['partners']}
+            counterparty = partners.get(partner)
+            roles = (
+                ('sender', 'Грузоотправитель', sender_id),
+                ('recipient', 'Грузополучатель', recipient_id),
+            )
+            additional_parties = []
+            for prefix, label, party_id in roles:
+                party = partners.get(party_id) if party_id else None
+                if party_id and (not party or party.get('archived') or party.get('deletionRequested')):
+                    abort(409, f'{label}: выбери действующую карточку контрагента')
+                additional_parties.append((prefix, label, party))
             linked_deal = next((d for d in workspace['deals'] if d['id'] == deal), None)
             if not tpl or not counterparty or (deal and not linked_deal):
                 abort(404, 'Шаблон, контрагент или сделка не найдены')
@@ -223,7 +248,9 @@ def register_contracts(app, db, admin, audit):
             values = dict(terms, number=number, date=now.date().isoformat())
             for prefix, party in (('company', company), ('partner', counterparty)):
                 values.update({f'{prefix}.{k}': str(party.get(k) or '') for k in FIELDS})
-            content = render_template(open_template(bytes(tpl['content'])), values)
+            for prefix, _, party in additional_parties:
+                values.update({f'{prefix}.{k}': str((party or {}).get(k) or '') for k in FIELDS})
+            content = render_template(open_template(bytes(tpl['content'])), values, additional_parties)
             cid = str(uuid.uuid4())
             q('INSERT INTO contracts VALUES (?,?,?,?,?,?,?,?)',
               (cid, number, partner, deal, STATUSES[0], now.isoformat(), json.dumps(values, ensure_ascii=False), content))
