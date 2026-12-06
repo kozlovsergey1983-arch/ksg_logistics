@@ -138,7 +138,8 @@ function partnerRegistrationLabel(inn,ogrn){
  if(/^\d{10}$/.test(inn)||/^\d{13}$/.test(ogrn))return 'ОГРН';
  return 'ОГРН / ОГРНИП';
 }
-function partnerForm(id, fromContract=false){let p=db.partners.find(p=>p.id===id)||{};form('Карточка контрагента',field('name','Название',p.name)+select('role','Тип контрагента',['Грузоотправитель','Перевозчик','Оба'],partnerRole(p))+`<div>${field('inn','ИНН',p.inn)}<button type="button" data-partner-lookup>Дополнить по ИНН</button><div class="help" role="status" data-partner-lookup-status></div><div data-partner-lookup-results></div><small data-registry-status>${p.registryStatus?'Статус по DaData: '+esc(p.registryStatus):''}</small><input type="hidden" name="registryStatus" value="${esc(p.registryStatus||'')}"></div>`+field('contact','Контактное лицо',p.contact)+field('phone','Основной телефон',p.phone,'tel')+field('kpp','КПП',p.kpp)+`<label><span data-partner-registration-label>ОГРН / ОГРНИП</span><input name="ogrn" inputmode="numeric" value="${esc(p.ogrn||'')}"></label>`+field('address','Юридический адрес',p.address)+field('warehouseAddress','Адрес склада',p.warehouseAddress)+field('bank','Банк',p.bank)+`<div>${field('bik','БИК',p.bik)}<button type="button" data-bank-lookup>Найти банк по БИК</button><div class="help" role="status" data-bank-lookup-status></div></div>`+field('account','Расчётный счёт',p.account)+field('correspondentAccount','Корреспондентский счёт',p.correspondentAccount)+extraContactFields(p)+field('email','Почта',p.email,'email')+field('city','Город / район',p.city)+field('industry','Отрасль',p.industry)+field('website','Сайт',p.website)+field('checked','Дата проверки',p.checked,'date')+field('result','Результат проверки',p.result)+field('verificationSource','Ссылка на источник проверки',p.verificationSource,'url')+`<div style="grid-column:1/-1"><h3>Чек-лист документов</h3>${partnerDeletionInfo(p)}${id&&!fromContract?partnerDeletionButtons(p):''}${docs.map((d,i)=>`<label class="row"><span>${d}</span><input name="doc${i}" type="checkbox" ${(p.docs||[]).includes(i)?'checked':''}></label>`).join('')}<p>Отметки заполняются вручную и не подтверждают подлинность.</p>${id&&!fromContract?`<button type="button" onclick="noteForm('${id}')">Записать контакт / заметку</button> <button type="button" onclick="contractRegister('partners','${id}')">Договоры</button>`:''}${id?`<h3>История</h3>${history(id)}`:''}</div>`,`savePartner(this,'${id||''}')`);const card=$('#modal form');preparePartnerLookup(card,!id);prepareBankLookup(card);
+function partnerForm(id, fromContract=false){let p=db.partners.find(p=>p.id===id)||{};form('Карточка контрагента',field('name','Название',p.name)+select('role','Тип контрагента',['Грузоотправитель','Перевозчик','Оба'],partnerRole(p))+`<div>${field('inn','ИНН',p.inn)}<button type="button" data-partner-lookup>Дополнить по ИНН</button><div class="help" role="status" data-partner-lookup-status></div><div data-partner-lookup-results></div><small data-registry-status>${p.registryStatus?'Статус по DaData: '+esc(p.registryStatus):''}</small><input type="hidden" name="registryStatus" value="${esc(p.registryStatus||'')}"></div>`+field('contact','Контактное лицо',p.contact)+field('phone','Основной телефон',p.phone,'tel')+field('kpp','КПП',p.kpp)+`<label><span data-partner-registration-label>ОГРН / ОГРНИП</span><input name="ogrn" inputmode="numeric" value="${esc(p.ogrn||'')}"></label>`+field('address','Юридический адрес',p.address)+field('warehouseAddress','Адрес склада',p.warehouseAddress)+field('bank','Банк',p.bank)+`<div>${field('bik','БИК',p.bik)}<button type="button" data-bank-lookup>Найти банк по БИК</button><div class="help" role="status" data-bank-lookup-status></div></div>`+field('account','Расчётный счёт',p.account)+field('correspondentAccount','Корреспондентский счёт',p.correspondentAccount)+extraContactFields(p)+field('email','Почта',p.email,'email')+field('city','Город / район',p.city)+field('industry','Отрасль',p.industry)+field('website','Сайт',p.website)+field('checked','Дата проверки',p.checked,'date')+field('result','Результат проверки',p.result)+field('verificationSource','Источник проверки',p.verificationSource)+
+ (p.verificationBy?`<small>Проверил: ${esc(p.verificationBy)}</small>`:'')+`<div style="grid-column:1/-1"><h3>Чек-лист документов</h3>${partnerDeletionInfo(p)}${id&&!fromContract?partnerDeletionButtons(p):''}${docs.map((d,i)=>`<label class="row"><span>${d}</span><input name="doc${i}" type="checkbox" ${(p.docs||[]).includes(i)?'checked':''}></label>`).join('')}<p>Отметки заполняются вручную и не подтверждают подлинность.</p>${id&&!fromContract?`<button type="button" onclick="noteForm('${id}')">Записать контакт / заметку</button> <button type="button" onclick="contractRegister('partners','${id}')">Договоры</button>`:''}${id?`<h3>История</h3>${history(id)}`:''}</div>`,`savePartner(this,'${id||''}')`);const card=$('#modal form');preparePartnerLookup(card,!id);prepareBankLookup(card);
  setupAddressPicker(card,'address',option=>{
   if(option.city&&!card.elements.city.value.trim())card.elements.city.value=option.city;
  });
@@ -396,14 +397,16 @@ function verificationSummary(partner){
  const source=verificationSource(partner.verificationSource);
  return `<div class="help"><strong>Последняя ручная проверка${partner.checked?' · '+esc(partner.checked):''}</strong>
   ${partner.result?`<p style="white-space:pre-wrap">${esc(partner.result)}</p>`:''}
-  ${source?`<a class="link" href="${esc(source)}" target="_blank" rel="noopener noreferrer">Открыть источник ↗</a>`:''}</div>`;
+  ${partner.verificationBy?`<div>Проверил: ${esc(partner.verificationBy)}</div>`:''}
+  ${source?`<a class="link" href="${esc(source)}" target="_blank" rel="noopener noreferrer">Открыть источник ↗</a>`:
+   partner.verificationSource?`<div>Источник: ${esc(partner.verificationSource)}</div>`:''}</div>`;
 }
 
 function verificationForm(partner,afterSave){
  show(`<h2>Ручная проверка</h2><p>${esc(partner.name)} · ИНН ${esc(partner.inn)}</p>
   <form><label>Результат<textarea required name="result" maxlength="50000">${esc(partner.result||'')}</textarea></label>
    <label>Дата проверки<input required name="checked" type="date" value="${today()}"></label>
-   <label>Ссылка на источник<input required name="verificationSource" type="url" maxlength="2000" value="${esc(partner.verificationSource||'')}"></label>
+   <label>Источник<input required name="verificationSource" placeholder="Например, DaData или ссылка на реестр" maxlength="2000" value="${esc(partner.verificationSource||'')}"></label>
    <div class="actions"><button type="button" onclick="closeModal()">Отмена</button><button class="primary">Сохранить в карточке</button></div>
   </form>`);
  const editor=$('#modal form'),button=editor.querySelector('.primary');
@@ -412,11 +415,10 @@ function verificationForm(partner,afterSave){
   if(busy)return;
   const {result,checked,verificationSource:source}=values(editor);
   if(!result.trim())return toast('Введи результат проверки');
-  const url=verificationSource(source);
-  if(!url)return toast('Укажи ссылку на источник с http:// или https://');
+  if(!source.trim())return toast('Укажи название источника или ссылку');
   const next=structuredClone(db),target=next.partners.find(p=>p.id===partner.id&&p.inn===partner.inn);
   if(!target)return toast('Карточка изменилась. Открой проверку заново');
-  Object.assign(target,{result:result.trim(),checked,verificationSource:url});
+  Object.assign(target,{result:result.trim(),checked,verificationSource:source.trim()});
   button.disabled=true;
   try{
    if(await persist(next)){

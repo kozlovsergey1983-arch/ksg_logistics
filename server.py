@@ -410,6 +410,19 @@ def create_app(config=None):
                 old = old_partners.get(pid, {})
                 if any(partner.get(k) != old.get(k) for k in deletion_fields):
                     abort(403, 'Пометка на удаление изменяется отдельной кнопкой')
+                review_fields = ('result', 'checked', 'verificationSource')
+                review = tuple(partner.get(field) or '' for field in review_fields)
+                if review != tuple(old.get(field) or '' for field in review_fields):
+                    if any(not isinstance(value, str) for value in review):
+                        abort(400, 'Проверь данные ручной проверки')
+                    if any(value.strip() for value in review):
+                        partner['verificationBy'] = g.user['name']
+                    else:
+                        partner.pop('verificationBy', None)
+                elif 'verificationBy' in old:
+                    partner['verificationBy'] = old['verificationBy']
+                else:
+                    partner.pop('verificationBy', None)
             normalize_partners(data)
             partner_transitions(data, previous_data, g.user['name'])
             old_deals = {d['id']: d for d in previous_data['deals']}
