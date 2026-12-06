@@ -59,7 +59,7 @@ async function contractStatus(select, id, expected) {
 function templateUploadForm() {
     form('Новый шаблон Word', field('name', 'Название') +
         '<label>Шаблон<input name="file" type="file" accept=".docx" required></label>' +
-        '<p>Поля в Word оформляются как {{number}}, {{company.name}}, {{partner.inn}}, {{route}}, {{loadingAddress}}, {{unloadingAddress}}, {{rate}}, {{cargo}} и {{payment}}.</p>',
+        '<p>Поля в Word оформляются как {{number}}, {{company.name}}, {{partner.inn}}, {{sender.name}}, {{recipient.inn}}, {{route}}, {{loadingAddress}}, {{unloadingAddress}}, {{rate}}, {{cargo}} и {{payment}}.</p>',
     'uploadContractTemplate(this)');
 }
 
@@ -82,20 +82,23 @@ async function contractForm(partner = '', deal = '') {
         const {templates} = await api('/contracts/templates');
         if (!templates.length) return toast('Попроси администратора загрузить шаблон Word');
         const selected = db.deals.find(d => d.id === deal);
-        const parties = db.partners.filter(p => !p.archived && !p.deletionRequested).map(p => [p.id, p.name]);
+        const roles = {partnerId: partner || selected?.partnerId, senderId: selected?.partnerId, recipientId: ''};
         form('Сформировать договор',
             `<label>Шаблон<select name="template" required>${options(templates.map(t => [t.id, t.name]), '')}</select></label>
-            <div><label>Контрагент<select name="partner" required onchange="refreshContractPartner(this.form)">${options([['', 'Выбери контрагента'], ...parties], partner || selected?.partnerId)}</select></label>
-            <button type="button" data-contract-partner onclick="openContractPartner(this.form)">Открыть карточку</button>
-            <small data-contract-inn aria-live="polite"></small></div>
             <label>Сделка<select name="deal" onchange="contractDealChanged(this.form)">${options([['', 'Без сделки'], ...db.deals.map(d => [d.id, d.name])], deal)}</select></label>` +
+            companyFields(roles, 'partner', 'Контрагент по договору') +
+            '<button type="button" data-contract-partner onclick="openContractPartner(this.form)">Открыть карточку контрагента</button>' +
+            companyFields(roles, 'sender', 'Грузоотправитель', 'Грузоотправитель') +
+            companyFields(roles, 'recipient', 'Грузополучатель', 'Грузоотправитель') +
             field('route', 'Маршрут', selected?.name) + routeAddressFields(selected) + field('rate', 'Ставка', selected?.client) +
             field('cargo', 'Груз', selected?.cargo) + field('payment', 'Условия оплаты', selected?.details) +
             (currentUser.role !== 'member' ? '<div><button type="button" onclick="companyDetailsForm(this.form)">Реквизиты КСГ</button></div>' : ''),
             'saveContract(this)');
         const editor = $('#modal form');
+        editor.addEventListener('companychange', () => refreshContractPartner(editor));
         refreshContractPartner(editor);
         prepareTransferAddresses(editor);
+        editor.dataset.dealSender = selected?.partnerId || '';
         for (const name of ['loadingAddress', 'unloadingAddress']) {
             editor.elements[name].dataset.dealAddress = editor.elements[name].value;
         }
@@ -105,10 +108,8 @@ async function contractForm(partner = '', deal = '') {
 }
 
 function refreshContractPartner(form) {
-    const partner = db.partners.find(p => p.id === form.elements.partner.value);
+    const partner = db.partners.find(p => p.id === form.elements.partnerId.value);
     form.querySelector('[data-contract-partner]').disabled = !partner;
-    form.querySelector('[data-contract-inn]').textContent = partner ?
-        (partner.inn?.trim() ? 'ИНН ' + partner.inn : 'ИНН не указан') : '';
     return partner;
 }
 
@@ -119,7 +120,7 @@ function openContractPartner(form, focusInn = false) {
     const draft = [...modal.childNodes];
     partnerForm(partner.id, true);
     const editor = modal.querySelector('form');
-    editor.querySelector('.actions button[type=button]').textContent = 'Назад к договору';
+    editor.querySelector(':scope > .actions button[type=button]').textContent = 'Назад к договору';
     modal.addEventListener('close', () => {
         if (modal.open || currentUser?.id !== actor) return;
         modal.replaceChildren(...draft);
@@ -149,7 +150,7 @@ async function companyDetailsForm(draftForm = null) {
         editor.elements.name.required = true;
         editor.elements.inn.required = true;
         if (draft) {
-            editor.querySelector('.actions button[type=button]').textContent = 'Назад к договору';
+            editor.querySelector(':scope > .actions button[type=button]').textContent = 'Назад к договору';
             modal.addEventListener('close', () => {
                 if (modal.open || currentUser?.id !== actor) return;
                 modal.replaceChildren(...draft);
@@ -181,7 +182,17 @@ async function saveContractCompany(form, companyRevision) {
 function contractDealChanged(form) {
     const deal = db.deals.find(d => d.id === form.elements.deal.value);
     if (!deal) return;
-    if (deal.partnerId) form.elements.partner.value = deal.partnerId;
+    const shipper = db.partners.find(p => p.id === deal.partnerId && !p.archived && !p.deletionRequested);
+    if (shipper) {
+        for (const role of ['partner', 'sender']) {
+            const box = form.querySelector(`[data-company-prefix="${role}"]`);
+            if (role === 'sender' && form.elements.sender.value.trim() &&
+                (!form.elements.senderId.value || form.elements.senderId.value !== form.dataset.dealSender)) continue;
+            box._generation = (box._generation || 0) + 1;
+            companyChoose(box, shipper);
+            if (role === 'sender') form.dataset.dealSender = shipper.id;
+        }
+    }
     refreshContractPartner(form);
     for (const [field, value] of Object.entries({route: deal.name, rate: deal.client, cargo: deal.cargo, payment: deal.details})) {
         if (!form.elements[field].value) form.elements[field].value = value ?? '';
@@ -197,7 +208,13 @@ function contractDealChanged(form) {
 
 async function saveContract(form) {
     const partner = refreshContractPartner(form);
-    if (partner && !partner.inn?.trim()) {
+    if (!partner) return toast('Найди и выбери контрагента по названию или ИНН');
+    for (const [field, label] of [['sender', 'грузоотправителя'], ['recipient', 'грузополучателя']]) {
+        if (form.elements[field].value.trim() && !form.elements[field + 'Id'].value) {
+            return toast('Выбери ' + label + ' из результатов поиска');
+        }
+    }
+    if (!partner.inn?.trim()) {
         toast('Укажи ИНН в карточке контрагента');
         openContractPartner(form, true);
         return;
@@ -205,7 +222,8 @@ async function saveContract(form) {
     const button = form.querySelector('button.primary');
     button.disabled = true;
     try {
-        const result = await api('/contracts', 'POST', values(form));
+        const data = values(form);
+        const result = await api('/contracts', 'POST', {...data, partner: partner.id, sender: data.senderId, recipient: data.recipientId});
         closeModal();
         go('Договоры');
         toast('Создан договор ' + result.number);
