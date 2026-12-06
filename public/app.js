@@ -406,19 +406,29 @@ function verificationForm(partner,afterSave){
  show(`<h2>Ручная проверка</h2><p>${esc(partner.name)} · ИНН ${esc(partner.inn)}</p>
   <form><label>Результат<textarea required name="result" maxlength="50000">${esc(partner.result||'')}</textarea></label>
    <label>Дата проверки<input required name="checked" type="date" value="${today()}"></label>
-   <label>Источник<input required name="verificationSource" placeholder="Например, DaData или ссылка на реестр" maxlength="2000" value="${esc(partner.verificationSource||'')}"></label>
+   <label class="row"><input type="checkbox" name="includeSource" checked> Указать источник</label>
+   <label data-verification-source>Источник<input required name="verificationSource" placeholder="Например, DaData или ссылка на реестр" maxlength="2000" value="${esc(partner.verificationSource||'')}"></label>
    <div class="actions"><button type="button" onclick="closeModal()">Отмена</button><button class="primary">Сохранить в карточке</button></div>
   </form>`);
  const editor=$('#modal form'),button=editor.querySelector('.primary');
+ const includeSource=editor.elements.includeSource;
+ const source=editor.elements.verificationSource;
+ const sourceLabel=editor.querySelector('[data-verification-source]');
+ includeSource.addEventListener('change',()=>{
+  source.required=includeSource.checked;
+  source.disabled=!includeSource.checked;
+  sourceLabel.hidden=!includeSource.checked;
+ });
  editor.addEventListener('submit',async event=>{
   event.preventDefault();
   if(busy)return;
-  const {result,checked,verificationSource:source}=values(editor);
+  const {result,checked}=values(editor);
+  const sourceValue=includeSource.checked?source.value.trim():'';
   if(!result.trim())return toast('Введи результат проверки');
-  if(!source.trim())return toast('Укажи название источника или ссылку');
+  if(includeSource.checked&&!sourceValue)return toast('Укажи название источника или ссылку');
   const next=structuredClone(db),target=next.partners.find(p=>p.id===partner.id&&p.inn===partner.inn);
   if(!target)return toast('Карточка изменилась. Открой проверку заново');
-  Object.assign(target,{result:result.trim(),checked,verificationSource:source.trim()});
+  Object.assign(target,{result:result.trim(),checked,verificationSource:sourceValue});
   button.disabled=true;
   try{
    if(await persist(next)){
