@@ -4,3 +4,7 @@ __pycache__/
 *.sqlite*
 *.log
 .git/
+
+android/google-services.json
+android/.gradle/
+android/build/

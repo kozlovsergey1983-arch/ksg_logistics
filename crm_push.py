@@ -64,7 +64,12 @@ def register_push(app, db):
         endpoint = f'https://fcm.googleapis.com/v1/projects/{project}/messages:send'
         while True:
             try:
-                dispatch(db, client, endpoint, int(time.time()))
+                if app.config['DATABASE_URL']:
+                    with db() as lock:
+                        if lock('SELECT pg_try_advisory_xact_lock(724200) AS acquired').fetchone()['acquired']:
+                            dispatch(db, client, endpoint, int(time.time()))
+                else:
+                    dispatch(db, client, endpoint, int(time.time()))
             except RequestException:
                 app.logger.warning('FCM connection failed. Will retry.')
             time.sleep(10)
