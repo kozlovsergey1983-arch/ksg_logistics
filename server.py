@@ -58,26 +58,35 @@ def create_app(config=None):
     if app.config['APP_ENV'] != 'production':
         app.config['SESSION_COOKIE_SECURE'] = False
 
+    pool = None
+    if app.config['DATABASE_URL']:
+        from psycopg.rows import dict_row
+        from psycopg_pool import ConnectionPool
+
+        pool = ConnectionPool(
+            app.config['DATABASE_URL'],
+            kwargs={'row_factory': dict_row, 'connect_timeout': 10},
+            min_size=1,
+            max_size=4,
+            timeout=10,
+            open=True,
+        )
+
     @contextmanager
     def db():
-        if app.config['DATABASE_URL']:
-            import psycopg
-            from psycopg.rows import dict_row
-            conn = psycopg.connect(app.config['DATABASE_URL'], row_factory=dict_row, connect_timeout=10)
-            def run(sql, params=()):
-                return conn.execute(sql.replace('?', '%s'), params)
-        else:
-            conn = sqlite3.connect(app.config['SQLITE_PATH'], timeout=15)
-            conn.row_factory = sqlite3.Row
-            conn.execute('PRAGMA foreign_keys=ON')
-            def run(sql, params=()):
-                return conn.execute(sql, params)
+        if pool is not None:
+            with pool.connection() as conn:
+                def run(sql, params=()):
+                    return conn.execute(sql.replace('?', '%s'), params)
+                yield run
+            return
+
+        conn = sqlite3.connect(app.config['SQLITE_PATH'], timeout=15)
+        conn.row_factory = sqlite3.Row
+        conn.execute('PRAGMA foreign_keys=ON')
         try:
-            yield run
-            conn.commit()
-        except Exception:
-            conn.rollback()
-            raise
+            with conn:
+                yield conn.execute
         finally:
             conn.close()
 
@@ -502,7 +511,6 @@ def create_app(config=None):
                 for key in ('workById', 'workBy', 'workAt'):
                     partner.pop(key, None)
                 event = 'Снял контрагента с работы'
-            validate_state(data)
             result = q('UPDATE workspace SET data=?,revision=revision+1 WHERE id=1 AND revision=?',
                        (json.dumps(data, ensure_ascii=False, allow_nan=False), revision))
             if not result.rowcount:
