@@ -244,7 +244,7 @@ def register_contracts(app, db, admin, audit):
             sequence = q('''INSERT INTO contract_sequence VALUES (?,1)
                           ON CONFLICT(year) DO UPDATE SET value=contract_sequence.value+1 RETURNING value''',
                          (now.year,)).fetchone()['value']
-            number = f'{now.year}-{sequence:06}'
+            number = f'{now:%Y%m%d}-{sequence:06d}'
             values = dict(terms, number=number, date=now.date().isoformat())
             for prefix, party in (('company', company), ('partner', counterparty)):
                 values.update({f'{prefix}.{k}': str(party.get(k) or '') for k in FIELDS})
