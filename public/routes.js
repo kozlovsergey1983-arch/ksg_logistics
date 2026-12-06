@@ -117,11 +117,68 @@ async function saveRoutedItem(form,id){
   await put('items',saved);
  }finally{button.disabled=false}
 }
+let leafletReady;
+function loadLeaflet(){
+ if(leafletReady)return leafletReady;
+ const base='https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/';
+ const assets=[
+  Object.assign(document.createElement('link'),{rel:'stylesheet',href:base+'leaflet.css',integrity:'sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY='}),
+  Object.assign(document.createElement('script'),{src:base+'leaflet.js',integrity:'sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo='}),
+ ];
+ leafletReady=Promise.all(assets.map(asset=>new Promise((resolve,reject)=>{
+  asset.crossOrigin='anonymous';
+  asset.onload=resolve;
+  asset.onerror=reject;
+  document.head.append(asset);
+ }))).then(()=>window.L).catch(()=>{
+  for(const asset of assets)asset.remove();
+  leafletReady=null;
+  throw Error('Карта временно недоступна. Маршрут можно открыть в Яндекс Картах.');
+ });
+ return leafletReady;
+}
+
 async function showItemRoute(id){
- const item=db.items.find(i=>i.id===id);if(!item)return;
+ const item=db.items.find(item=>item.id===id);
+ if(!item)return;
  if(!hasSelectedCities(item)){itemForm(id);return}
- let result;try{result=await estimateRoute(item)}catch(e){return toast(e.message)}
- const points=result?`${result.start.lat},${result.start.lon}~${result.finish.lat},${result.finish.lon}`:`${item.from}~${item.to}`;
- const query='rtext='+encodeURIComponent(points)+'&rtt=auto';
- show(`<div class="route-viewer"><h2>${esc(item.from)} → ${esc(item.to)}</h2><p>${esc(routeErrors.has(routeKey(item))?'Расстояние пока не рассчитано':routeDistanceText(item))}. Расстояние ориентировочное; ограничения грузовиков не учтены. Маршрут на карте может отличаться.</p><iframe src="https://yandex.ru/map-widget/v1/?${query}" title="Карта маршрута" loading="lazy" referrerpolicy="no-referrer"></iframe><div class="actions"><a class="link" href="https://yandex.ru/maps/?${query}" target="_blank" rel="noopener noreferrer">Открыть в Яндекс Картах ↗</a><button type="button" onclick="closeModal()">Закрыть</button></div></div>`);
+ let result;
+ try{result=await estimateRoute(item)}catch(error){return toast(error.message)}
+ const {start,finish}=result;
+ const query='rtext='+encodeURIComponent(`${start.lat},${start.lon}~${finish.lat},${finish.lon}`)+'&rtt=auto';
+ show(`<div class="route-viewer"><h2>${esc(item.from)} → ${esc(item.to)}</h2>
+  <p>${esc(routeDistanceText(item))}. Расстояние ориентировочное; ограничения грузовиков не учтены.</p>
+  <div class="route-map" aria-label="Интерактивная карта маршрута" hidden></div>
+  <p class="route-map-status" role="status">Загружаем карту…</p>
+  <div class="actions"><a class="link" href="https://www.openstreetmap.org/fixthemap" target="_blank" rel="noopener noreferrer">Сообщить об ошибке карты</a>
+   <a class="link" href="https://yandex.ru/maps/?${query}" target="_blank" rel="noopener noreferrer">Открыть в Яндекс Картах ↗</a>
+   <button type="button" onclick="closeModal()">Закрыть</button></div></div>`);
+ const modal=$('#modal'),container=modal.querySelector('.route-map'),status=modal.querySelector('.route-map-status');
+ try{
+  const L=await loadLeaflet();
+  if(!container.isConnected||!modal.open)return;
+  container.hidden=false;
+  const map=L.map(container);
+  modal.addEventListener('close',()=>map.remove(),{once:true});
+  const tiles=L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{
+   maxZoom:19,referrerPolicy:'origin',
+   attribution:'&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap contributors</a>',
+  }).addTo(map);
+  let tileLoaded=false;
+  tiles.on('tileload',()=>{tileLoaded=true;status.textContent=result.coordinates?.length?'':'Линия маршрута недоступна. На карте показаны точки погрузки и выгрузки.';});
+  tiles.on('tileerror',()=>{if(!tileLoaded)status.textContent='Подложка временно недоступна. Маршрут можно открыть в Яндекс Картах.';});
+  const bounds=L.latLngBounds([start.lat,start.lon],[finish.lat,finish.lon]);
+  if(result.coordinates?.length){
+   const line=L.polyline(result.coordinates.map(([lon,lat])=>[lat,lon]),{color:'#087f69',weight:5}).addTo(map);
+   bounds.extend(line.getBounds());
+  }
+  for(const [point,title,color] of [[start,'Погрузка','#087f69'],[finish,'Выгрузка','#aa4b22']]){
+   const label=document.createElement('span');
+   label.textContent=title+': '+point.label;
+   L.circleMarker([point.lat,point.lon],{radius:7,color,fillOpacity:1}).addTo(map).bindTooltip(label);
+  }
+  map.fitBounds(bounds,{padding:[28,28],maxZoom:15});
+ }catch(error){
+  if(container.isConnected){container.hidden=true;status.textContent='Карта временно недоступна. Маршрут можно открыть в Яндекс Картах.';}
+ }
 }

@@ -139,7 +139,7 @@ def register_routes(app, db):
         except ValueError as exc:
             abort(400, str(exc))
         coords = f"{start['lon']},{start['lat']};{finish['lon']},{finish['lat']}"
-        key = 'route:coordinates:v2:' + hashlib.sha256(coords.encode()).hexdigest()
+        key = 'route:coordinates:v3:' + hashlib.sha256(coords.encode()).hexdigest()
         cached = get_cache(key)
         if cached:
             return jsonify(dict(cached, start=start, finish=finish))
@@ -149,14 +149,19 @@ def register_routes(app, db):
                 result = app.config['ROUTE_LOOKUP'](start['label'], finish['label'])
                 result = dict(result, start=start, finish=finish)
             else:
-                response = fetch_json('https://router.project-osrm.org/route/v1/driving/' + coords + '?overview=false&steps=false')
+                response = fetch_json('https://router.project-osrm.org/route/v1/driving/' + coords + '?overview=simplified&geometries=geojson&steps=false')
                 routes = response.get('routes') or []
                 if response.get('code') != 'Ok' or not routes:
                     raise ValueError('Дорожный маршрут между выбранными городами не найден')
                 meters = float(routes[0]['distance'])
                 if not math.isfinite(meters) or meters < 0:
                     raise ValueError('Сервис вернул неверное расстояние')
-                result = dict(distanceKm=round(meters/1000, 1), start=start, finish=finish, source='OSRM', calculatedAt=int(time.time()))
+                geometry = routes[0].get('geometry') or {}
+                coordinates = geometry.get('coordinates')
+                if geometry.get('type') != 'LineString' or not isinstance(coordinates, list) or len(coordinates) < 2:
+                    coordinates = []
+                result = dict(distanceKm=round(meters/1000, 1), start=start, finish=finish,
+                              coordinates=coordinates, source='OSRM', calculatedAt=int(time.time()))
             put_cache(key, result)
             return jsonify(result)
         except ValueError as exc:
