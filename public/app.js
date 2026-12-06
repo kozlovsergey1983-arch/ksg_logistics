@@ -133,7 +133,12 @@ function partnerRows(q=''){
  });
  $('#partners').innerHTML=rows.map(p=>`<div class="card"><span class="badge gray">${esc(partnerRole(p))}</span><h3>${esc(p.name)}</h3>${partnerWorkInfo(p)}${partnerDeletionInfo(p)}<p>ИНН: ${esc(p.inn)||'не указан'}<br>${esc(p.contact)} · ${esc(p.phone)}</p><span class="badge amber">${(p.docs||[]).length} / ${docs.length} пунктов</span><p>${esc(p.result||'Результат проверки не записан')}</p><div class="actions"><button onclick="partnerForm('${p.id}')">Карточка и история →</button>${partnerWorkControls(p)}</div>${partnerDeletionButtons(p)}</div>`).join('')||'<div class="empty">Нет контрагентов по выбранному фильтру</div>';
 }
-function partnerForm(id, fromContract=false){let p=db.partners.find(p=>p.id===id)||{};form('Карточка контрагента',field('name','Название',p.name)+select('role','Тип контрагента',['Грузоотправитель','Перевозчик','Оба'],partnerRole(p))+`<div>${field('inn','ИНН',p.inn)}<button type="button" data-partner-lookup>Дополнить по ИНН</button><div class="help" role="status" data-partner-lookup-status></div><div data-partner-lookup-results></div></div>`+field('contact','Контактное лицо',p.contact)+field('phone','Основной телефон',p.phone,'tel')+field('kpp','КПП',p.kpp)+field('ogrn','ОГРН / ОГРНИП',p.ogrn)+field('address','Юридический адрес',p.address)+field('bank','Банк',p.bank)+field('bik','БИК',p.bik)+field('account','Расчётный счёт',p.account)+field('correspondentAccount','Корреспондентский счёт',p.correspondentAccount)+extraContactFields(p)+field('email','Почта',p.email,'email')+field('city','Город / район',p.city)+field('industry','Отрасль',p.industry)+field('website','Сайт',p.website)+field('checked','Дата проверки',p.checked,'date')+field('result','Результат и ссылки на проверку',p.result)+`<div style="grid-column:1/-1"><h3>Чек-лист документов</h3>${partnerDeletionInfo(p)}${id&&!fromContract?partnerDeletionButtons(p):''}${docs.map((d,i)=>`<label class="row"><span>${d}</span><input name="doc${i}" type="checkbox" ${(p.docs||[]).includes(i)?'checked':''}></label>`).join('')}<p>Отметки заполняются вручную и не подтверждают подлинность.</p>${id&&!fromContract?`<button type="button" onclick="noteForm('${id}')">Записать контакт / заметку</button> <button type="button" onclick="contractRegister('partners','${id}')">Договоры</button>`:''}${id?`<h3>История</h3>${history(id)}`:''}</div>`,`savePartner(this,'${id||''}')`);preparePartnerLookup($('#modal form'),!id)}
+function partnerRegistrationLabel(inn,ogrn){
+ if(/^\d{12}$/.test(inn)||(!/^\d{10}$/.test(inn)&&/^\d{15}$/.test(ogrn)))return 'ОГРНИП';
+ if(/^\d{10}$/.test(inn)||/^\d{13}$/.test(ogrn))return 'ОГРН';
+ return 'ОГРН / ОГРНИП';
+}
+function partnerForm(id, fromContract=false){let p=db.partners.find(p=>p.id===id)||{};form('Карточка контрагента',field('name','Название',p.name)+select('role','Тип контрагента',['Грузоотправитель','Перевозчик','Оба'],partnerRole(p))+`<div>${field('inn','ИНН',p.inn)}<button type="button" data-partner-lookup>Дополнить по ИНН</button><div class="help" role="status" data-partner-lookup-status></div><div data-partner-lookup-results></div></div>`+field('contact','Контактное лицо',p.contact)+field('phone','Основной телефон',p.phone,'tel')+field('kpp','КПП',p.kpp)+`<label><span data-partner-registration-label>ОГРН / ОГРНИП</span><input name="ogrn" inputmode="numeric" value="${esc(p.ogrn||'')}"></label>`+field('address','Юридический адрес',p.address)+field('bank','Банк',p.bank)+field('bik','БИК',p.bik)+field('account','Расчётный счёт',p.account)+field('correspondentAccount','Корреспондентский счёт',p.correspondentAccount)+extraContactFields(p)+field('email','Почта',p.email,'email')+field('city','Город / район',p.city)+field('industry','Отрасль',p.industry)+field('website','Сайт',p.website)+field('checked','Дата проверки',p.checked,'date')+field('result','Результат и ссылки на проверку',p.result)+`<div style="grid-column:1/-1"><h3>Чек-лист документов</h3>${partnerDeletionInfo(p)}${id&&!fromContract?partnerDeletionButtons(p):''}${docs.map((d,i)=>`<label class="row"><span>${d}</span><input name="doc${i}" type="checkbox" ${(p.docs||[]).includes(i)?'checked':''}></label>`).join('')}<p>Отметки заполняются вручную и не подтверждают подлинность.</p>${id&&!fromContract?`<button type="button" onclick="noteForm('${id}')">Записать контакт / заметку</button> <button type="button" onclick="contractRegister('partners','${id}')">Договоры</button>`:''}${id?`<h3>История</h3>${history(id)}`:''}</div>`,`savePartner(this,'${id||''}')`);preparePartnerLookup($('#modal form'),!id)}
 function preparePartnerLookup(card,isNew){
  const inn=card.elements.inn;
  const button=card.querySelector('[data-partner-lookup]');
@@ -142,6 +147,13 @@ function preparePartnerLookup(card,isNew){
  const filled=new Map();
  let timer, request=0, lastLookup=0;
  const readInn=()=>inn.value.replace(/\s/g,'');
+ const ogrn=card.elements.ogrn;
+ const registrationLabel=card.querySelector('[data-partner-registration-label]');
+ const updateRegistrationLabel=()=>{
+  registrationLabel.textContent=partnerRegistrationLabel(readInn(),ogrn.value.trim());
+ };
+ updateRegistrationLabel();
+ ogrn.addEventListener('input',updateRegistrationLabel);
  inn.inputMode='numeric';
  const apply=company=>{
   let count=0;
@@ -154,6 +166,7 @@ function preparePartnerLookup(card,isNew){
    }
   }
   results.replaceChildren();
+  updateRegistrationLabel();
   status.textContent=count?'Реквизиты заполнены по данным DaData. Проверь их перед сохранением.':'Доступные реквизиты уже заполнены.';
  };
  async function lookup(){
@@ -208,6 +221,7 @@ function preparePartnerLookup(card,isNew){
    if(field.value===value)field.value='';
   }
   filled.clear();
+  updateRegistrationLabel();
   results.replaceChildren();
   button.disabled=false;
   status.textContent='';
