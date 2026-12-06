@@ -198,6 +198,12 @@ function showChatNavCount(count) {
     const nav = $('#chatNav');
     const title = 'Мессенджер' + (count ? ' (' + count + ')' : '');
     if (nav && nav.textContent !== title) nav.textContent = title;
+    const group = $('#chatNavGroupCount');
+    if (group) {
+        group.hidden = !count;
+        group.textContent = count || '';
+        group.setAttribute('aria-label', 'Непрочитанные сообщения: ' + count);
+    }
 }
 
 function renderDialogs() {
