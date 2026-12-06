@@ -55,10 +55,10 @@
     const primary = [
         ['Обзор', 'Главная', '⌂'], ['Сделки', 'Сделки', '⇄'],
         ['Контрагенты', 'Контрагенты', '♧'], ['Задачи и звонки', 'Задачи и звонки', '✓'],
-        ['Документы', 'Документы', '▤']
+        ['Мессенджер', 'Мессенджер', '☏']
     ];
     const additional = [
-        ['Мессенджер', 'Мессенджер', '☏'], ['Календарь', 'Календарь', '▦'],
+        ['Документы', 'Документы', '▤'], ['Календарь', 'Календарь', '▦'],
         ['Договоры', 'Договоры', '▤'], ['Грузы и перевозчики', 'Грузы и перевозчики', '⇄'],
         ['Проверка', 'Проверка', '◇'], ['Шаблоны', 'Шаблоны', '▧'],
         ['Заметки', 'Заметки', '✎'], ['Пользователи', 'Пользователи', '♙']
@@ -104,9 +104,7 @@
         if (!dialog.open) dialog.showModal();
     }
     function refresh() {
-        const label = navButton('Мессенджер')?.querySelector('#chatNav')?.textContent || '';
-        const count = label.match(/\((\d+)\)$/)?.[1];
-        const more = makeButton(count ? 'Ещё ' + count : 'Ещё', '⋯', () => openMenu('pages'),
+        const more = makeButton('Ещё', '⋯', () => openMenu('pages'),
             additional.some(([name]) => navButton(name)?.classList.contains('active')));
         bottom.replaceChildren(...primary.map(pageButton).filter(Boolean), more);
         if (dialog.open && dialog.dataset.mode === 'pages') populate('pages');

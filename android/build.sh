@@ -13,7 +13,7 @@ android="$sdk/platforms/android-35/android.jar"
 : "${KSG_KEYSTORE:?Укажите путь к существующему хранилищу подписи}"
 : "${KSG_KEYSTORE_PASSWORD:?Укажите пароль хранилища через окружение}"
 alias_name=${KSG_KEY_ALIAS:-ksg-workspace}
-output=${KSG_APK_OUTPUT:-"$project/build/KSG-CRM-1.0.1.apk"}
+output=${KSG_APK_OUTPUT:-"$project/build/KSG-CRM-1.0.2.apk"}
 
 mkdir -p build/classes build/dex
 "$build_tools/aapt2" compile --dir res -o build/resources.zip
