@@ -799,16 +799,16 @@
     <h2 class="section-title">Рассчитать стоимость доставки</h2>
     <p class="section-subtitle">Оставьте заявку — мы свяжемся с вами в течение 15 минут</p>
     <div class="form-wrapper">
-      <form onsubmit="event.preventDefault(); alert('Спасибо! Мы свяжемся с вами в ближайшее время.');">
+      <form id="leadForm">
         <div class="form-grid">
-          <div class="form-group"><label>Ваше имя</label><input type="text" required></div>
-          <div class="form-group"><label>Телефон</label><input type="tel" required></div>
-          <div class="form-group"><label>Email</label><input type="email"></div>
-          <div class="form-group"><label>Откуда</label><input type="text"></div>
-          <div class="form-group"><label>Куда</label><input type="text"></div>
-          <div class="form-group"><label>Тип и вес груза</label><input type="text"></div>
+          <div class="form-group"><label>Ваше имя</label><input type="text" name="name" required></div>
+          <div class="form-group"><label>Телефон</label><input type="tel" name="phone" required></div>
+          <div class="form-group"><label>Email</label><input type="email" name="email"></div>
+          <div class="form-group"><label>Откуда</label><input type="text" name="from"></div>
+          <div class="form-group"><label>Куда</label><input type="text" name="to"></div>
+          <div class="form-group"><label>Тип и вес груза</label><input type="text" name="cargo"></div>
         </div>
-        <button type="submit" class="btn btn-primary">Получить расчёт</button>
+        <button type="submit" class="btn btn-primary" id="submitBtn">Получить расчёт</button>
       </form>
     </div>
   </div>
@@ -858,6 +858,39 @@ document.querySelectorAll('#navLinks a').forEach(link => {
 });
 document.addEventListener('keydown', event => {
   if (event.key === 'Escape') toggleLandingMenu(false);
+});
+
+// Обработка формы заявки с лендинга
+document.getElementById('leadForm').addEventListener('submit', async function(e) {
+  e.preventDefault();
+  const btn = document.getElementById('submitBtn');
+  const originalText = btn.textContent;
+  
+  btn.textContent = 'Отправка...';
+  btn.disabled = true;
+
+  const formData = new FormData(this);
+  const data = Object.fromEntries(formData.entries());
+
+  try {
+    const response = await fetch('/api/lead', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(data)
+    });
+
+    if (response.ok) {
+      alert('Спасибо! Мы свяжемся с вами в течение 15 минут.');
+      this.reset();
+    } else {
+      alert('Произошла ошибка при отправке. Пожалуйста, позвоните нам напрямую.');
+    }
+  } catch (error) {
+    alert('Ошибка сети. Проверьте подключение к интернету.');
+  } finally {
+    btn.textContent = originalText;
+    btn.disabled = false;
+  }
 });
 </script>
 </body>
