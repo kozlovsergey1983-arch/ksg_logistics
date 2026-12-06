@@ -425,12 +425,20 @@ def create_app(config=None):
                     partner.pop('verificationBy', None)
             normalize_partners(data)
             partner_transitions(data, previous_data, g.user['name'])
-            old_deals = {d['id']: d for d in previous_data['deals']}
-            archived = {p['id'] for p in data['partners'] if p.get('archived')}
-            for deal in data['deals']:
-                partner_id = deal.get('partnerId')
-                if partner_id in archived and partner_id != old_deals.get(deal['id'], {}).get('partnerId'):
-                    abort(409, 'Контрагент находится в архиве')
+            for collection, party_fields in (
+                ('items', ('partnerId', 'carrierId')),
+                ('deals', ('partnerId', 'carrierCompanyId')),
+            ):
+                old_records = {record['id']: record for record in previous_data[collection]}
+                for record in data[collection]:
+                    old = old_records.get(record['id'], {})
+                    for field_name in party_fields:
+                        party_id = record.get(field_name)
+                        if not party_id or party_id == old.get(field_name):
+                            continue
+                        party = new_partners.get(party_id) if isinstance(party_id, str) else None
+                        if not party or party.get('archived') or party.get('deletionRequested'):
+                            abort(409, 'Выбери действующую карточку контрагента из базы')
             active_users = {u['id'] for u in q('SELECT id FROM users WHERE active=1').fetchall()}
             task_transitions(data, previous_data, g.user, active_users)
             validate_state(data)

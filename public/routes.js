@@ -103,18 +103,18 @@ async function calculateFormRoute(form){
   form.elements.distanceKm.value=result.distanceKm;form.dataset.routeKey=key;status.textContent=`${result.start.label} → ${result.finish.label}. Расстояние ориентировочное; ограничения грузовиков не учтены.`;return result;
  }catch(e){if(ticket===routeFormTicket&&form.isConnected){form.elements.distanceKm.value='';status.textContent=e.status===429?'Расчёт выполняется, подождите…':e.message;if(e.status===429){clearTimeout(routeFormTimer);routeFormTimer=setTimeout(()=>{if(form.isConnected)calculateFormRoute(form)},2300)}}return null}
 }
-async function saveRoutedItem(form,id){
+async function saveRoutedItem(form,id,createDeal=false){
  if(busy)return toast('Дождись завершения сохранения');
  const button=form.querySelector('button.primary');if(button.disabled)return;
  button.disabled=true;clearTimeout(routeFormTimer);
  try{
-  const original=values(form);if(!original.from||!original.to||!original.name)return toast('Укажи маршрут и компанию');
+  const original=values(form);if(!original.from||!original.to||!(original.name||original.partner||original.carrier))return toast('Укажи маршрут и компанию');
   if(hasSelectedCities(original)&&form.dataset.routeKey!==routeKey(original))await calculateFormRoute(form);
   if(!form.isConnected)return;
   const v=values(form);if(form.dataset.routeKey!==routeKey(v))v.distanceKm='';
-  const saved={...db.items.find(i=>i.id===id),...v,id:id||uid(),kind:v.kind==='Груз'?'cargo':'truck'};
+  const saved={...db.items.find(i=>i.id===id),...v,name:v.name.trim()||v.partner.trim()||v.carrier.trim(),id:id||uid(),kind:v.kind==='Груз'?'cargo':'truck'};
   if(!saved.distanceKm&&saved.distanceKm!==0)toast('Заявка сохранится без расстояния. Для расчёта выбери адреса с координатами');
-  await put('items',saved);
+  if(await put('items',saved)&&createDeal){go('Сделки');dealForm('',saved.id);}
  }finally{button.disabled=false}
 }
 let leafletReady;
