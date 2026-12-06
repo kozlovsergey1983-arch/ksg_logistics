@@ -204,10 +204,14 @@ def create_app(config=None):
         return send_from_directory(ROOT / 'public', 'index.html')
 
     @app.get('/<filename>')
+        @app.get('/<filename>')
     def assets(filename):
         if filename not in ('app.js', 'style.css', 'auth.js', 'documents.js', 'routes.js', 'crm.js', 'contracts.js'):
             abort(404)
-        return send_from_directory(ROOT / 'public', filename)
+        response = send_from_directory(ROOT / 'public', filename)
+        # Кэшируем статические файлы на 1 год для ускорения повторных загрузок
+        response.headers['Cache-Control'] = 'public, max-age=31536000, immutable'
+        return response
 
     @app.get('/api/session')
     def who():
@@ -733,6 +737,37 @@ def create_app(config=None):
             abort(502, 'Сервис реквизитов временно недоступен. Повтори позже.')
         except (OSError, ValueError, TypeError, AttributeError):
             abort(502, 'Не удалось получить реквизиты. Используй интернет-поиск.')
+    @app.post('/api/lead')
+    def submit_lead():
+        """Обработка заявок с лендинга"""
+        data = request.get_json() or {}
+        name = data.get('name', '').strip()
+        phone = data.get('phone', '').strip()
+        
+        if not name or not phone:
+            return jsonify(error='Имя и телефон обязательны'), 400
+            
+        try:
+            with db() as q:
+                row = q('SELECT revision, data FROM workspace WHERE id=1').fetchone()
+                workspace_data = json.loads(row['data'])
+                
+                # Создаем новую заметку из заявки
+                new_note = {
+                    'id': str(uuid.uuid4()),
+                    'text': f"🌐 Заявка с лендинга:\nИмя: {name}\nТелефон: {phone}\nОткуда: {data.get('from', 'Не указано')}\nКуда: {data.get('to', 'Не указано')}\nГруз: {data.get('cargo', 'Не указано')}",
+                    'date': time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime()),
+                    'partner': ''
+                }
+                workspace_data['notes'].insert(0, new_note)
+                
+                q('UPDATE workspace SET data=?, revision=revision+1 WHERE id=1', 
+                  (json.dumps(workspace_data, ensure_ascii=False), row['revision'] + 1))
+        except Exception as e:
+            app.logger.error(f"Ошибка сохранения заявки с лендинга: {e}")
+            return jsonify(error='Ошибка сервера'), 500
+            
+        return jsonify(ok=True)
 
     return app
 
