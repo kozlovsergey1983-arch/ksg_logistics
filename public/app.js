@@ -234,6 +234,8 @@ function preparePartnerLookup(card,id,onSaved){
  const status=card.querySelector('[data-partner-lookup-status]');
  const results=card.querySelector('[data-partner-lookup-results]');
  const filled=new Map();
+ const originalInn=inn.value.replace(/\s/g,'');
+ const originalKpp=card.elements.kpp.value.trim();
  let timer, request=0, lastLookup=0, saving=false;
  const readInn=()=>inn.value.replace(/\s/g,'');
  const ogrn=card.elements.ogrn;
@@ -249,7 +251,7 @@ function preparePartnerLookup(card,id,onSaved){
   let count=0;
   for(const name of ['name','kpp','ogrn','address']){
    const field=card.elements.namedItem(name);
-   if(company[name]&&!field.value.trim()){
+   if(company[name]&&(name==='name'?field.value!==company.name:!field.value.trim())){
     field.value=company[name];
     filled.set(field,field.value);
     fields.push(name);
@@ -269,8 +271,9 @@ function preparePartnerLookup(card,id,onSaved){
    return;
   }
   const updates={};
+  if(company.name&&company.name!==current.name)updates.name=company.name;
   for(const name of fields){
-   if(!String(current[name]||'').trim())updates[name]=company[name];
+   if(name!=='name'&&!String(current[name]||'').trim())updates[name]=company[name];
   }
   if(company.registryStatus){
    updates.registryStatus=company.registryStatus;
@@ -331,7 +334,8 @@ function preparePartnerLookup(card,id,onSaved){
    if(!isCurrent())return;
    const matches=companies.filter(company=>company.inn===query);
    const kpp=card.elements.kpp.value.trim();
-   const candidates=kpp?matches.filter(company=>company.kpp===kpp):matches;
+   const useKpp=kpp&&(query===originalInn||kpp!==originalKpp);
+   const candidates=useKpp?matches.filter(company=>company.kpp===kpp):matches;
    if(!candidates.length){
     status.textContent=matches.length?'Не найдено подразделение с указанным КПП. Проверь КПП в карточке.':'Организация с таким ИНН не найдена.';
    }else if(candidates.length===1){
@@ -367,7 +371,7 @@ function preparePartnerLookup(card,id,onSaved){
   results.replaceChildren();
   button.disabled=false;
   status.textContent='';
-  if(!id&&validInn(readInn()))timer=setTimeout(lookup,450);
+  if(validInn(readInn()))timer=setTimeout(lookup,450);
  });
 }
 function savePartner(f,id){let v=values(f);const contacts=[...f.querySelectorAll('.extra-contact')].map(el=>Object.fromEntries([...el.querySelectorAll('input')].map(x=>[x.dataset.key,x.value.trim()]))).filter(x=>x.phone);v.extraPhones=JSON.stringify(contacts);v.name=v.name.trim();if(!v.name)return toast('Укажи название');put('partners',{...db.partners.find(p=>p.id===id),...v,id:id||uid(),docs:docs.map((_,i)=>i).filter(i=>v['doc'+i])})}
