@@ -63,16 +63,28 @@ const docs=['Реквизиты и выписка ФНС','Полномочия 
 }
 function partnerWorkControls(p){
  if(!p.id||p.deletionRequested||p.archived)return '';
- if(!p.workById)return `<button class="primary" onclick="partnerWork('${p.id}','take')">Взять в работу</button>`;
- if(['owner','admin'].includes(currentUser.role)||p.workById===currentUser.id)return `<button onclick="partnerWork('${p.id}','release')">Снять с работы</button>`;
+ if(!p.workById)return `<button class="primary" onclick="partnerWork('${p.id}','take',this)">Взять в работу</button>`;
+ if(['owner','admin'].includes(currentUser.role)||p.workById===currentUser.id)return `<button onclick="partnerWork('${p.id}','release',this)">Снять с работы</button>`;
  return '<button disabled>Занят сотрудником</button>';
 }
 function setPartnerWorkFilter(value){partnerWorkFilter=value;document.querySelectorAll('#partnersFilter button').forEach(b=>b.classList.toggle('active',b.dataset.filter===value));const input=$('#partnerSearch');partnerRows(input?.value||'');}
-async function partnerWork(id,action){
+async function partnerWork(id,action,button){
  if(busy||partnerWorkBusy)return toast('Дождись завершения сохранения');
  partnerWorkBusy=true;
+ const actor=currentUser;
+ const label=button.textContent;
+ button.disabled=true;
+ button.textContent='Сохраняем…';
  try{
-  try{await api('/partners/'+encodeURIComponent(id)+'/work','POST',{action,revision})}
+  try{
+   const result=await api('/partners/'+encodeURIComponent(id)+'/work','POST',{action,revision});
+   if(currentUser?.id!==actor.id)return;
+   if(result.revision>revision){
+    db.partners=db.partners.map(partner=>partner.id===id?{...result.partner,role:partnerRole(result.partner)}:partner);
+    revision=result.revision;
+    $('#syncStatus').textContent='Сохранено в общей базе · версия '+revision;
+   }
+  }
   catch(e){
    if(e.status!==404)throw e;
    const next=structuredClone(db),partner=next.partners.find(p=>p.id===id);if(!partner)throw e;
@@ -87,9 +99,24 @@ async function partnerWork(id,action){
    }
    if(!await persist(next))throw new Error('Не удалось сохранить статус в общей базе');
   }
-  await loadState();render();toast(action==='take'?'Контрагент взят в работу':'Контрагент освобождён')
- }catch(e){if(e.status===409){await loadState();render()}toast(e.message)}
- finally{partnerWorkBusy=false}
+  if(page==='Контрагенты')partnerRows($('#partnerSearch')?.value||'');
+  toast(action==='take'?'Контрагент взят в работу':'Контрагент освобождён');
+ }catch(e){
+  if(e.status===409){
+   try{
+    await loadState();
+    if(page==='Контрагенты')partnerRows($('#partnerSearch')?.value||'');
+   }catch(refreshError){
+    toast(refreshError.message);
+    return;
+   }
+  }
+  toast(e.message);
+ }finally{
+  partnerWorkBusy=false;
+  button.textContent=label;
+  button.disabled=false;
+ }
 }
 function partnerRole(p){return p.role==='Клиент'||!p.role?'Грузоотправитель':p.role}
 function partnerRows(q=''){
