@@ -20,6 +20,18 @@
             return '<div class="document-preview unavailable"><span>PDF</span></div>';
         };
     }
+    let pushActor;
+    window.ksgRegisterPush = async (token, interactive) => {
+        if (!currentUser || currentUser.must_change) return;
+        try {
+            await api('/push/device', 'PUT', {token});
+            if (interactive) toast('Уведомления Android подключены');
+        } catch {
+            if (interactive) toast('Сервер CRM пока не принимает push-уведомления');
+        }
+    };
+    window.enableNotifications = () => window.prompt('ksg-android:push-enable', '');
+
     const originalFetch = window.fetch.bind(window);
     window.fetch = async (input, options) => {
         const response = await originalFetch(input, options);
@@ -110,6 +122,11 @@
         if (dialog.open && dialog.dataset.mode === 'pages') populate('pages');
     }
     function refreshStatus() {
+        const actor = currentUser && !currentUser.must_change ? currentUser.id : null;
+        if (actor !== pushActor) {
+            pushActor = actor;
+            if (actor) window.prompt('ksg-android:push-sync', '');
+        }
         const name = document.querySelector('#accountBar b')?.textContent || '';
         const sync = document.querySelector('#syncStatus')?.textContent || '';
         status.textContent = name ? 'CRM · ' + name + (sync ? ' · ' + sync : '') : '';

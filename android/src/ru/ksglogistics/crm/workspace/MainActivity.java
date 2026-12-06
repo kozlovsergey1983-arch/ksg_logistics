@@ -1,6 +1,12 @@
 package ru.ksglogistics.crm.workspace;
 
+import android.Manifest;
 import android.app.Activity;
+import android.app.NotificationChannel;
+import android.app.NotificationManager;
+import android.content.pm.PackageManager;
+import android.os.Build;
+import com.google.firebase.messaging.FirebaseMessaging;
 import android.app.DownloadManager;
 import android.content.ActivityNotFoundException;
 import android.content.Intent;
@@ -35,6 +41,7 @@ public final class MainActivity extends Activity {
     private static final String HOST = "kozlovsergey1983-arch-ksg-logistics-5ab5.twc1.net";
     private static final String HOME = "https://" + HOST + "/";
     private static final int PICK_FILE = 1;
+    private static final int PUSH_PERMISSION = 2;
 
     private WebView web;
     private ValueCallback<Uri[]> fileCallback;
@@ -49,6 +56,9 @@ public final class MainActivity extends Activity {
         web.setBackgroundColor(Color.rgb(245, 248, 250));
         web.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_YES);
         setContentView(web);
+        NotificationManager notifications = getSystemService(NotificationManager.class);
+        notifications.createNotificationChannel(new NotificationChannel(
+                "crm_updates", "Сообщения и напоминания CRM", NotificationManager.IMPORTANCE_DEFAULT));
 
         WebSettings settings = web.getSettings();
         settings.setJavaScriptEnabled(true);
@@ -148,6 +158,11 @@ public final class MainActivity extends Activity {
         @Override public boolean onJsPrompt(WebView view, String url, String message,
                         String defaultValue, JsPromptResult result) {
             if (!isCrm(Uri.parse(url))) return false;
+            if ("ksg-android:push-sync".equals(message) || "ksg-android:push-enable".equals(message)) {
+                result.confirm("");
+                registerPush("ksg-android:push-enable".equals(message));
+                return true;
+            }
             if ("ksg-android:open-pdf".equals(message)) {
                 result.confirm("");
                 try {
@@ -197,6 +212,35 @@ public final class MainActivity extends Activity {
             ((WebView.WebViewTransport) result.obj).setWebView(popup);
             result.sendToTarget();
             return true;
+        }
+    }
+
+    private void registerPush(boolean interactive) {
+        NotificationManager notifications = getSystemService(NotificationManager.class);
+        if (!notifications.areNotificationsEnabled()) {
+            if (interactive && Build.VERSION.SDK_INT >= 33 &&
+                    checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+                requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS}, PUSH_PERMISSION);
+            } else if (interactive) {
+                Toast.makeText(this, "Разрешите уведомления в настройках Android", Toast.LENGTH_LONG).show();
+            }
+            return;
+        }
+        FirebaseMessaging.getInstance().getToken().addOnCompleteListener(this, task -> {
+            if (!task.isSuccessful() || task.getResult() == null) {
+                if (interactive) Toast.makeText(this, "Не удалось подключить Firebase", Toast.LENGTH_LONG).show();
+                return;
+            }
+            if (!isCrm(Uri.parse(web.getUrl() == null ? "" : web.getUrl()))) return;
+            web.evaluateJavascript("window.ksgRegisterPush?.(" + JSONObject.quote(task.getResult()) +
+                    "," + interactive + ")", null);
+        });
+    }
+
+    @Override public void onRequestPermissionsResult(int code, String[] permissions, int[] results) {
+        super.onRequestPermissionsResult(code, permissions, results);
+        if (code == PUSH_PERMISSION && results.length > 0 && results[0] == PackageManager.PERMISSION_GRANTED) {
+            registerPush(true);
         }
     }
 

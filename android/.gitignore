@@ -5,3 +5,6 @@
 *.jks
 *.keystore
 *.p12
+/google-services.json
+/.gradle/
+/local.properties

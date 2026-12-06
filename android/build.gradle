@@ -1,0 +1,30 @@
+plugins {
+    id 'com.android.application' version '8.7.3'
+    id 'com.google.gms.google-services' version '4.4.2'
+}
+
+android {
+    namespace 'ru.ksglogistics.crm.workspace'
+    compileSdk 35
+    buildToolsVersion "35.0.0"
+
+    defaultConfig {
+        applicationId 'ru.ksglogistics.crm.workspace'
+        minSdk 26
+        targetSdk 34
+        versionCode 4
+        versionName '1.0.3'
+    }
+    sourceSets {
+        main {
+            manifest.srcFile 'AndroidManifest.xml'
+            java.srcDirs = ['src']
+            res.srcDirs = ['res']
+            assets.srcDirs = ['assets']
+        }
+    }
+}
+
+dependencies {
+    implementation 'com.google.firebase:firebase-messaging:24.1.2'
+}
