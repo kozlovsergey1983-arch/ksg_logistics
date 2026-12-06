@@ -131,14 +131,14 @@ function partnerRows(q=''){
   if(partnerWorkFilter==='mine'&&p.workById!==currentUser.id)return false;
   return true;
  });
- $('#partners').innerHTML=rows.map(p=>`<div class="card"><span class="badge gray">${esc(partnerRole(p))}</span><h3>${esc(p.name)}</h3>${partnerWorkInfo(p)}${partnerDeletionInfo(p)}${p.registryStatus?`<small>${esc(registryCheckText(p))}</small>`:''}<p>ИНН: ${esc(p.inn)||'не указан'}<br>${esc(p.contact)} · ${esc(p.phone)}</p><span class="badge amber">${(p.docs||[]).length} / ${docs.length} пунктов</span>${verificationSummary(p)||'<p>Результат проверки не записан</p>'}<div class="actions"><button onclick="partnerForm('${p.id}')">Карточка и история →</button>${partnerWorkControls(p)}</div>${partnerDeletionButtons(p)}</div>`).join('')||'<div class="empty">Нет контрагентов по выбранному фильтру</div>';
+ $('#partners').innerHTML=rows.map(p=>`<div class="card"><span class="badge gray">${esc(partnerRole(p))}</span><h3>${esc(p.name)}</h3>${partnerWorkInfo(p)}${partnerDeletionInfo(p)}${p.registryStatus?`<small>${registryCheckBadge(p)}</small>`:''}<p>ИНН: ${esc(p.inn)||'не указан'}<br>${esc(p.contact)} · ${esc(p.phone)}</p><span class="badge amber">${(p.docs||[]).length} / ${docs.length} пунктов</span>${verificationSummary(p)||'<p>Результат проверки не записан</p>'}<div class="actions"><button onclick="partnerForm('${p.id}')">Карточка и история →</button>${partnerWorkControls(p)}</div>${partnerDeletionButtons(p)}</div>`).join('')||'<div class="empty">Нет контрагентов по выбранному фильтру</div>';
 }
 function partnerRegistrationLabel(inn,ogrn){
  if(/^\d{12}$/.test(inn)||(!/^\d{10}$/.test(inn)&&/^\d{15}$/.test(ogrn)))return 'ОГРНИП';
  if(/^\d{10}$/.test(inn)||/^\d{13}$/.test(ogrn))return 'ОГРН';
  return 'ОГРН / ОГРНИП';
 }
-function partnerForm(id, fromContract=false){let p=db.partners.find(p=>p.id===id)||{};form('Карточка контрагента',field('name','Название',p.name)+select('role','Тип контрагента',['Грузоотправитель','Перевозчик','Оба'],partnerRole(p))+`<div>${field('inn','ИНН',p.inn)}<div class="actions"><button type="button" data-partner-lookup>Дополнить по ИНН</button>${fromContract?'':'<button type="button" class="primary" data-open-verification>Проверить по ИНН</button>'}</div><div class="help" role="status" data-partner-lookup-status></div><div data-partner-lookup-results></div><small data-registry-status>${esc(registryCheckText(p))}</small>${verificationSummary(p)}<input type="hidden" name="registryStatus" value="${esc(p.registryStatus||'')}"><input type="hidden" name="registryCheckedAt" value="${esc(p.registryCheckedAt||'')}"></div>`+field('contact','Контактное лицо',p.contact)+field('phone','Основной телефон',p.phone,'tel')+field('kpp','КПП',p.kpp)+`<label><span data-partner-registration-label>ОГРН / ОГРНИП</span><input name="ogrn" inputmode="numeric" value="${esc(p.ogrn||'')}"></label>`+field('address','Юридический адрес',p.address)+field('warehouseAddress','Адрес склада',p.warehouseAddress)+field('bank','Банк',p.bank)+`<div>${field('bik','БИК',p.bik)}<button type="button" data-bank-lookup>Найти банк по БИК</button><div class="help" role="status" data-bank-lookup-status></div></div>`+field('account','Расчётный счёт',p.account)+field('correspondentAccount','Корреспондентский счёт',p.correspondentAccount)+extraContactFields(p)+field('email','Почта',p.email,'email')+field('city','Город / район',p.city)+field('industry','Отрасль',p.industry)+field('website','Сайт',p.website)+field('checked','Дата проверки',p.checked,'date')+field('result','Результат проверки',p.result)+field('verificationSource','Источник проверки',p.verificationSource)+
+function partnerForm(id, fromContract=false){let p=db.partners.find(p=>p.id===id)||{};form('Карточка контрагента',field('name','Название',p.name)+select('role','Тип контрагента',['Грузоотправитель','Перевозчик','Оба'],partnerRole(p))+`<div>${field('inn','ИНН',p.inn)}<div class="actions"><button type="button" data-partner-lookup>Дополнить по ИНН</button>${fromContract?'':'<button type="button" class="primary" data-open-verification>Проверить по ИНН</button>'}</div><div class="help" role="status" data-partner-lookup-status></div><div data-partner-lookup-results></div><small data-registry-status>${registryCheckBadge(p)}</small>${verificationSummary(p)}<input type="hidden" name="registryStatus" value="${esc(p.registryStatus||'')}"><input type="hidden" name="registryCheckedAt" value="${esc(p.registryCheckedAt||'')}"></div>`+field('contact','Контактное лицо',p.contact)+field('phone','Основной телефон',p.phone,'tel')+field('kpp','КПП',p.kpp)+`<label><span data-partner-registration-label>ОГРН / ОГРНИП</span><input name="ogrn" inputmode="numeric" value="${esc(p.ogrn||'')}"></label>`+field('address','Юридический адрес',p.address)+field('warehouseAddress','Адрес склада',p.warehouseAddress)+field('bank','Банк',p.bank)+`<div>${field('bik','БИК',p.bik)}<button type="button" data-bank-lookup>Найти банк по БИК</button><div class="help" role="status" data-bank-lookup-status></div></div>`+field('account','Расчётный счёт',p.account)+field('correspondentAccount','Корреспондентский счёт',p.correspondentAccount)+extraContactFields(p)+field('email','Почта',p.email,'email')+field('city','Город / район',p.city)+field('industry','Отрасль',p.industry)+field('website','Сайт',p.website)+field('checked','Дата проверки',p.checked,'date')+field('result','Результат проверки',p.result)+field('verificationSource','Источник проверки',p.verificationSource)+
  (p.verificationBy?`<small>Проверил: ${esc(p.verificationBy)}</small>`:'')+`<div style="grid-column:1/-1"><h3>Чек-лист документов</h3>${partnerDeletionInfo(p)}${id&&!fromContract?partnerDeletionButtons(p):''}${docs.map((d,i)=>`<label class="row"><span>${d}</span><input name="doc${i}" type="checkbox" ${(p.docs||[]).includes(i)?'checked':''}></label>`).join('')}<p>Отметки заполняются вручную и не подтверждают подлинность.</p>${id&&!fromContract?`<button type="button" onclick="noteForm('${id}')">Записать контакт / заметку</button> <button type="button" onclick="contractRegister('partners','${id}')">Договоры</button>`:''}${id?`<h3>История</h3>${history(id)}`:''}</div>`,`savePartner(this,'${id||''}')`);const card=$('#modal form');
  const original=new URLSearchParams(new FormData(card));
  preparePartnerLookup(card,id,fields=>{
@@ -234,6 +234,8 @@ function preparePartnerLookup(card,id,onSaved){
  const status=card.querySelector('[data-partner-lookup-status]');
  const results=card.querySelector('[data-partner-lookup-results]');
  const filled=new Map();
+ const originalInn=inn.value.replace(/\s/g,'');
+ const originalKpp=card.elements.kpp.value.trim();
  let timer, request=0, lastLookup=0, saving=false;
  const readInn=()=>inn.value.replace(/\s/g,'');
  const ogrn=card.elements.ogrn;
@@ -249,7 +251,7 @@ function preparePartnerLookup(card,id,onSaved){
   let count=0;
   for(const name of ['name','kpp','ogrn','address']){
    const field=card.elements.namedItem(name);
-   if(company[name]&&!field.value.trim()){
+   if(company[name]&&(name==='name'?field.value!==company.name:!field.value.trim())){
     field.value=company[name];
     filled.set(field,field.value);
     fields.push(name);
@@ -262,15 +264,16 @@ function preparePartnerLookup(card,id,onSaved){
   updateRegistrationLabel();
   card.elements.registryStatus.value=company.registryStatus||'';
   card.elements.registryCheckedAt.value=company.registryStatus?new Date().toISOString():'';
-  card.querySelector('[data-registry-status]').textContent=registryCheckText(values(card));
+  card.querySelector('[data-registry-status]').innerHTML=registryCheckBadge(values(card));
   const current=db.partners.find(partner=>partner.id===id);
   if(!current||String(current.inn||'').replace(/\s/g,'')!==company.inn){
    status.textContent=count?'Реквизиты заполнены. Нажми «Сохранить», чтобы записать карточку.':'Доступные реквизиты уже заполнены.';
    return;
   }
   const updates={};
+  if(company.name&&company.name!==current.name)updates.name=company.name;
   for(const name of fields){
-   if(!String(current[name]||'').trim())updates[name]=company[name];
+   if(name!=='name'&&!String(current[name]||'').trim())updates[name]=company[name];
   }
   if(company.registryStatus){
    updates.registryStatus=company.registryStatus;
@@ -331,7 +334,8 @@ function preparePartnerLookup(card,id,onSaved){
    if(!isCurrent())return;
    const matches=companies.filter(company=>company.inn===query);
    const kpp=card.elements.kpp.value.trim();
-   const candidates=kpp?matches.filter(company=>company.kpp===kpp):matches;
+   const useKpp=kpp&&(query===originalInn||kpp!==originalKpp);
+   const candidates=useKpp?matches.filter(company=>company.kpp===kpp):matches;
    if(!candidates.length){
     status.textContent=matches.length?'Не найдено подразделение с указанным КПП. Проверь КПП в карточке.':'Организация с таким ИНН не найдена.';
    }else if(candidates.length===1){
@@ -367,15 +371,23 @@ function preparePartnerLookup(card,id,onSaved){
   results.replaceChildren();
   button.disabled=false;
   status.textContent='';
-  if(!id&&validInn(readInn()))timer=setTimeout(lookup,450);
+  if(validInn(readInn()))timer=setTimeout(lookup,450);
  });
 }
 function savePartner(f,id){let v=values(f);const contacts=[...f.querySelectorAll('.extra-contact')].map(el=>Object.fromEntries([...el.querySelectorAll('input')].map(x=>[x.dataset.key,x.value.trim()]))).filter(x=>x.phone);v.extraPhones=JSON.stringify(contacts);v.name=v.name.trim();if(!v.name)return toast('Укажи название');put('partners',{...db.partners.find(p=>p.id===id),...v,id:id||uid(),docs:docs.map((_,i)=>i).filter(i=>v['doc'+i])})}
-function validInn(s){if(!/^\d{10}$|^\d{12}$/.test(s))return false;const c=w=>w.reduce((a,x,i)=>a+x*+s[i],0)%11%10;return s.length===10?c([2,4,10,3,5,9,4,6,8])===+s[9]:c([7,2,4,10,3,5,9,4,6,8])===+s[10]&&c([3,7,2,4,10,3,5,9,4,6,8])===+s[11]}function registryCheckText(partner){
- if(!partner.registryStatus)return '';
+function validInn(s){if(!/^\d{10}$|^\d{12}$/.test(s))return false;const c=w=>w.reduce((a,x,i)=>a+x*+s[i],0)%11%10;return s.length===10?c([2,4,10,3,5,9,4,6,8])===+s[9]:c([7,2,4,10,3,5,9,4,6,8])===+s[10]&&c([3,7,2,4,10,3,5,9,4,6,8])===+s[11]}function registryCheckBadge(partner){
+ const status=partner.registryStatus;
+ if(!status)return '';
+ const tone=new Map([
+  ['Действующая','green'],
+  ['Банкротство','red'],
+  ['Ликвидирована','red'],
+  ['В процессе ликвидации','amber'],
+  ['В процессе реорганизации','amber'],
+ ]).get(status)||'gray';
  const date=new Date(partner.registryCheckedAt);
  const stamp=Number.isFinite(date.getTime())?' · '+date.toLocaleString('ru-RU',{timeZone:'Europe/Moscow'})+' МСК':'';
- return 'Статус по DaData: '+partner.registryStatus+stamp;
+ return `Статус по DaData: <span class="badge ${tone}">${esc(status)}</span>${esc(stamp)}`;
 }
 
 function renderVerification(app){
@@ -414,7 +426,7 @@ function renderVerification(app){
   back.hidden=!partner||partner.id!==input.dataset.partnerId;
   save.disabled=saving||!partner||registryResult?.inn!==readInn()||
    Boolean(partner&&registryResult&&partner.registryStatus===registryResult.status&&partner.registryCheckedAt===registryResult.checkedAt);
-  saved.innerHTML=partner?(partner.registryStatus?`<p>В карточке ${esc(partner.name)} · ${esc(registryCheckText(partner))}</p>`:'')+verificationSummary(partner):
+  saved.innerHTML=partner?(partner.registryStatus?`<p>В карточке ${esc(partner.name)} · ${registryCheckBadge(partner)}</p>`:'')+verificationSummary(partner):
    valid?'<p>Чтобы сохранить проверку, сначала добавь контрагента с этим ИНН.</p>':'';
  };
  const lookup=async (retry=true)=>{
@@ -449,7 +461,7 @@ function renderVerification(app){
    if(main.registryStatus)registryResult={inn,status:main.registryStatus,checkedAt};
    updateActions();
    status.innerHTML=`<strong>${esc(main.name)}</strong>
-    <div>Статус по DaData: ${esc(main.registryStatus||'нет сведений')}</div>
+    <div>${registryCheckBadge(main)||'Статус по DaData: нет сведений'}</div>
     ${main.ogrn?`<div>${partnerRegistrationLabel(inn,main.ogrn)}: ${esc(main.ogrn)}</div>`:''}
     ${main.address?`<div>${esc(main.address)}</div>`:''}
     <small>Запрос выполнен ${esc(new Date(checkedAt).toLocaleString('ru-RU',{timeZone:'Europe/Moscow'}))} МСК</small>`;
