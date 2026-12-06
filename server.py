@@ -700,24 +700,16 @@ def create_app(config=None):
             rows=q('SELECT * FROM audit ORDER BY created DESC LIMIT 200').fetchall()
         return jsonify(events=[dict(r) for r in rows])
 
-    @app.post('/api/company-lookup')
-    def company_lookup():
-        query = (request.get_json() or {}).get('query', '')
-        if not isinstance(query, str) or not 3 <= len(query.strip()) <= 300:
-            abort(400, 'Введи название или ИНН (3–300 символов)')
-        query = query.strip()
-        if query.isdigit() and len(query) not in (10, 12):
-            abort(400, 'Для поиска по ИНН укажи 10 или 12 цифр')
+    def dadata_suggestions(query, path, rate_key):
         token = os.getenv('DADATA_API_KEY', '').strip()
         if not token:
             abort(503, 'Поиск реквизитов ещё не подключён. Используй «Открыть интернет-поиск».')
-        last = session.get('company_lookup_at', 0)
+        last = session.get(rate_key, 0)
         if time.time() - last < 1:
             abort(429, 'Повтори поиск через секунду')
-        session['company_lookup_at'] = time.time()
-        method = 'findById' if query.isdigit() else 'suggest'
+        session[rate_key] = time.time()
         payload = json.dumps({'query': query, 'count': 10}).encode('utf-8')
-        req = urllib.request.Request('https://suggestions.dadata.ru/suggestions/api/4_1/rs/' + method + '/party', data=payload,
+        req = urllib.request.Request('https://suggestions.dadata.ru/suggestions/api/4_1/rs/' + path, data=payload,
                                      headers={'Authorization': 'Token ' + token, 'Content-Type': 'application/json', 'Accept': 'application/json'})
         try:
             with urllib.request.urlopen(req, timeout=10) as response:
@@ -727,23 +719,55 @@ def create_app(config=None):
             suggestions = json.loads(raw).get('suggestions', [])
             if not isinstance(suggestions, list):
                 raise ValueError('invalid response')
-            companies = []
-            for item in suggestions[:10]:
-                data = item.get('data') or {}
-                name_data = data.get('name') or {}
-                address = data.get('address') or {}
-                company = {'name': name_data.get('short_with_opf') or item.get('value') or '',
-                           'inn': data.get('inn') or '', 'kpp': data.get('kpp') or '',
-                           'ogrn': data.get('ogrn') or '', 'address': address.get('value') or ''}
-                if all(isinstance(v, str) for v in company.values()) and company['name'] and company['inn']:
-                    companies.append(company)
-            return jsonify(companies=companies)
+            return suggestions
         except urllib.error.HTTPError as exc:
             if exc.code in (401, 403):
                 abort(503, 'Сервис реквизитов отклонил ключ или исчерпан лимит. Используй интернет-поиск.')
             abort(502, 'Сервис реквизитов временно недоступен. Повтори позже.')
         except (OSError, ValueError, TypeError, AttributeError):
             abort(502, 'Не удалось получить реквизиты. Используй интернет-поиск.')
+
+    @app.post('/api/company-lookup')
+    def company_lookup():
+        query = (request.get_json() or {}).get('query', '')
+        if not isinstance(query, str) or not 3 <= len(query.strip()) <= 300:
+            abort(400, 'Введи название или ИНН (3–300 символов)')
+        query = query.strip()
+        if query.isdigit() and len(query) not in (10, 12):
+            abort(400, 'Для поиска по ИНН укажи 10 или 12 цифр')
+        method = 'findById' if query.isdigit() else 'suggest'
+        suggestions = dadata_suggestions(query, method + '/party', 'company_lookup_at')
+        companies = []
+        for item in suggestions[:10]:
+            if not isinstance(item, dict) or not isinstance(item.get('data'), dict):
+                continue
+            data = item.get('data') or {}
+            name_data = data.get('name') or {}
+            address = data.get('address') or {}
+            if not isinstance(name_data, dict) or not isinstance(address, dict):
+                abort(502, 'Не удалось получить реквизиты. Используй интернет-поиск.')
+            company = {'name': name_data.get('short_with_opf') or item.get('value') or '',
+                       'inn': data.get('inn') or '', 'kpp': data.get('kpp') or '',
+                       'ogrn': data.get('ogrn') or '', 'address': address.get('value') or ''}
+            if all(isinstance(v, str) for v in company.values()) and company['name'] and company['inn']:
+                companies.append(company)
+        return jsonify(companies=companies)
+
+    @app.post('/api/bank-lookup')
+    def bank_lookup():
+        bik = request.get_json().get('bik', '')
+        if not isinstance(bik, str) or not re.fullmatch(r'[0-9]{9}', bik):
+            abort(400, 'Укажи БИК из 9 цифр')
+        suggestions = dadata_suggestions(bik, 'findById/bank', 'bank_lookup_at')
+        for item in suggestions:
+            data = item.get('data') if isinstance(item, dict) else None
+            if not isinstance(data, dict) or data.get('bic') != bik:
+                continue
+            name = item.get('value')
+            account = data.get('correspondent_account')
+            if isinstance(name, str) and name.strip():
+                return jsonify(bank=name, correspondentAccount=account if isinstance(account, str) else '')
+        return jsonify(bank='', correspondentAccount='')
 
     @app.post('/api/lead')
     def submit_lead():
