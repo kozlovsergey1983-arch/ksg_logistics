@@ -1,0 +1,215 @@
+package ru.ksglogistics.crm.workspace;
+
+import android.app.Activity;
+import android.app.DownloadManager;
+import android.content.ActivityNotFoundException;
+import android.content.Intent;
+import android.graphics.Color;
+import android.net.Uri;
+import android.os.Bundle;
+import android.os.Environment;
+import android.os.Message;
+import android.view.View;
+import android.view.autofill.AutofillManager;
+import android.webkit.CookieManager;
+import android.webkit.DownloadListener;
+import android.webkit.JsPromptResult;
+import android.webkit.URLUtil;
+import android.webkit.ValueCallback;
+import android.webkit.WebChromeClient;
+import android.webkit.WebResourceError;
+import android.webkit.WebResourceRequest;
+import android.webkit.WebSettings;
+import android.webkit.WebView;
+import android.webkit.WebViewClient;
+import android.widget.Toast;
+import org.json.JSONObject;
+
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.nio.charset.StandardCharsets;
+
+public final class MainActivity extends Activity {
+    private static final String HOST = "kozlovsergey1983-arch-ksg-logistics-5ab5.twc1.net";
+    private static final String HOME = "https://" + HOST + "/";
+    private static final int PICK_FILE = 1;
+
+    private WebView web;
+    private ValueCallback<Uri[]> fileCallback;
+    private String mobileScript;
+
+    @Override public void onCreate(Bundle state) {
+        super.onCreate(state);
+        getWindow().setStatusBarColor(Color.rgb(20, 38, 55));
+        getWindow().setNavigationBarColor(Color.rgb(20, 38, 55));
+
+        web = new WebView(this);
+        web.setBackgroundColor(Color.rgb(245, 248, 250));
+        web.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_YES);
+        setContentView(web);
+
+        WebSettings settings = web.getSettings();
+        settings.setJavaScriptEnabled(true);
+        settings.setDomStorageEnabled(true);
+        settings.setAllowFileAccess(false);
+        settings.setAllowContentAccess(true);
+        settings.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
+        settings.setSupportMultipleWindows(true);
+        CookieManager.getInstance().setAcceptThirdPartyCookies(web, false);
+
+        try {
+            String css = readAsset("mobile.css");
+            mobileScript = readAsset("mobile.js") + "\n" +
+                    "(function(){if(document.getElementById('ksg-mobile-style'))return;" +
+                    "const style=document.createElement('style');style.id='ksg-mobile-style';" +
+                    "style.textContent=" + JSONObject.quote(css) + ";document.head.append(style);})();";
+        } catch (IOException error) {
+            Toast.makeText(this, "Не удалось загрузить оформление", Toast.LENGTH_LONG).show();
+        }
+
+        web.setWebViewClient(new WebViewClient() {
+            @Override public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
+                if (!request.isForMainFrame() || isCrm(request.getUrl())) return false;
+                openExternal(request.getUrl());
+                return true;
+            }
+
+            @Override public void onPageFinished(WebView view, String url) {
+                if (mobileScript != null && isCrm(Uri.parse(url))) {
+                    view.evaluateJavascript(mobileScript, null);
+                }
+            }
+
+            @Override public void onReceivedError(WebView view, WebResourceRequest request,
+                        WebResourceError error) {
+                if (request.isForMainFrame()) {
+                    Toast.makeText(MainActivity.this, "Нет соединения с CRM", Toast.LENGTH_LONG).show();
+                }
+            }
+        });
+        web.setWebChromeClient(new Chrome());
+        web.setDownloadListener(new DownloadListener() {
+            @Override public void onDownloadStart(String url, String agent, String disposition, String mime, long length) {
+                download(url, agent, disposition, mime);
+            }
+        });
+        if (state == null || web.restoreState(state) == null) web.loadUrl(HOME);
+    }
+
+    private static boolean isCrm(Uri uri) {
+        return uri != null && "https".equals(uri.getScheme()) && HOST.equals(uri.getHost()) &&
+                uri.getUserInfo() == null && (uri.getPort() == -1 || uri.getPort() == 443);
+    }
+
+    private void openExternal(Uri uri) {
+        String scheme = uri.getScheme();
+        if (!"https".equals(scheme) && !"http".equals(scheme) &&
+                !"mailto".equals(scheme) && !"tel".equals(scheme)) return;
+        try {
+            startActivity(new Intent(Intent.ACTION_VIEW, uri));
+        } catch (ActivityNotFoundException error) {
+            Toast.makeText(this, "Нет приложения для этой ссылки", Toast.LENGTH_SHORT).show();
+        }
+    }
+
+    private void download(String url, String agent, String disposition, String mime) {
+        Uri uri = Uri.parse(url);
+        if (!isCrm(uri)) {
+            openExternal(uri);
+            return;
+        }
+        try {
+            String filename = URLUtil.guessFileName(url, disposition, mime).replaceAll("[/\\\\]", "_");
+            DownloadManager.Request request = new DownloadManager.Request(uri)
+                    .setTitle(filename)
+                    .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
+                    .setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, filename);
+            if (mime != null) request.setMimeType(mime);
+            String cookies = CookieManager.getInstance().getCookie(url);
+            if (cookies != null) request.addRequestHeader("Cookie", cookies);
+            if (agent != null) request.addRequestHeader("User-Agent", agent);
+            getSystemService(DownloadManager.class).enqueue(request);
+        } catch (RuntimeException error) {
+            Toast.makeText(this, "Не удалось начать загрузку", Toast.LENGTH_LONG).show();
+        }
+    }
+
+    private String readAsset(String name) throws IOException {
+        try (InputStream input = getAssets().open(name); ByteArrayOutputStream bytes = new ByteArrayOutputStream()) {
+            byte[] buffer = new byte[4096];
+            for (int count; (count = input.read(buffer)) != -1;) bytes.write(buffer, 0, count);
+            return new String(bytes.toByteArray(), StandardCharsets.UTF_8);
+        }
+    }
+
+    private final class Chrome extends WebChromeClient {
+        @Override public boolean onJsPrompt(WebView view, String url, String message,
+                        String defaultValue, JsPromptResult result) {
+            if (!"ksg-android:autofill-ok".equals(message) || !isCrm(Uri.parse(url))) return false;
+            AutofillManager manager = getSystemService(AutofillManager.class);
+            if (manager != null && manager.isEnabled()) manager.commit();
+            result.confirm("");
+            return true;
+        }
+
+        @Override public boolean onShowFileChooser(WebView view, ValueCallback<Uri[]> callback,
+                        FileChooserParams params) {
+            if (fileCallback != null) fileCallback.onReceiveValue(null);
+            fileCallback = callback;
+            try {
+                startActivityForResult(params.createIntent(), PICK_FILE);
+            } catch (ActivityNotFoundException error) {
+                fileCallback = null;
+                callback.onReceiveValue(null);
+            }
+            return true;
+        }
+
+        @Override public boolean onCreateWindow(WebView view, boolean dialog, boolean userGesture,
+                        Message result) {
+            if (!userGesture) return false;
+            WebView popup = new WebView(MainActivity.this);
+            popup.setWebViewClient(new WebViewClient() {
+                @Override public boolean shouldOverrideUrlLoading(WebView window, WebResourceRequest request) {
+                    if (isCrm(request.getUrl())) web.loadUrl(request.getUrl().toString());
+                    else openExternal(request.getUrl());
+                    window.destroy();
+                    return true;
+                }
+            });
+            ((WebView.WebViewTransport) result.obj).setWebView(popup);
+            result.sendToTarget();
+            return true;
+        }
+    }
+
+    @Override protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode == PICK_FILE && fileCallback != null) {
+            fileCallback.onReceiveValue(WebChromeClient.FileChooserParams.parseResult(resultCode, data));
+            fileCallback = null;
+        }
+    }
+
+    @Override protected void onSaveInstanceState(Bundle state) {
+        super.onSaveInstanceState(state);
+        web.saveState(state);
+    }
+
+    @Override protected void onPause() {
+        CookieManager.getInstance().flush();
+        super.onPause();
+    }
+
+    @Override public void onBackPressed() {
+        web.evaluateJavascript("(function(){const dialog=[...document.querySelectorAll('dialog[open]')].pop();" +
+                "if(!dialog)return false;dialog.close();return true;})()", new ValueCallback<String>() {
+            @Override public void onReceiveValue(String handled) {
+                if ("true".equals(handled)) return;
+                if (web.canGoBack()) web.goBack();
+                else MainActivity.super.onBackPressed();
+            }
+        });
+    }
+}

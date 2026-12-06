@@ -1,0 +1,75 @@
+body.ksg-mobile {
+    background: #f5f6f8;
+    color: #132e2c;
+    font: 15px/1.5 system-ui, sans-serif;
+}
+body.ksg-mobile > aside,
+body.ksg-mobile main > header,
+body.ksg-mobile.locked #ksgMobile {display: none}
+body.ksg-mobile > main {margin: 0 auto; max-width: 720px; min-width: 0; padding: 0 0 92px}
+body.ksg-mobile #app {padding: 24px 18px 12px}
+body.ksg-mobile main > footer {padding: 12px 18px}
+.ksg-mobile .mobile-header {display:flex; align-items:center; justify-content:space-between; padding: 20px 22px; background: #132e2c; color: #fff}
+.ksg-mobile .mobile-brand {font-size:29px; font-weight:850; line-height:1; letter-spacing:3px}
+.ksg-mobile .mobile-brand small {display:block; color:#5bd3ad; font-size:9px; letter-spacing:4px; margin-top:7px}
+.ksg-mobile .mobile-status {background:#e5f1eb; color:#38715e; text-align:center; padding:7px; font-size:11px; min-height:30px; overflow-wrap:anywhere}
+.ksg-mobile button {border: 0; border-radius: 13px; color: #087f69; background: #eaf3ef; font-weight:600; min-height:42px}
+.ksg-mobile button.primary {background:#087f69; color:#fff}
+.ksg-mobile .mobile-gear {background:#274a43; color:#8fe2bd; width:46px; height:46px; font-size:24px; padding:0}
+.ksg-mobile h1 {font-size:29px; margin: 0 0 4px; letter-spacing:-1px}
+.ksg-mobile .heading {align-items:flex-start; flex-wrap:wrap; gap:10px; margin-bottom:18px}
+.ksg-mobile .heading p {color:#71827f; font-size:14px}
+.ksg-mobile .card,.ksg-mobile .panel,.ksg-mobile .stat {border-radius:18px; border-color:#e3e9e6}
+.ksg-mobile .card {padding:18px}
+.ksg-mobile .panel {padding:14px}
+.ksg-mobile .row {flex-wrap:wrap}
+.ksg-mobile .row > div {min-width:0; overflow-wrap:anywhere}
+.ksg-mobile .actions {flex-wrap:wrap}
+.ksg-mobile .mobile-nav {
+    position:fixed; bottom:0; left:0; right:0; z-index:10; display:flex; justify-content:center;
+    background:#fff; border-top:1px solid #e0e8e4; padding:6px 3px 8px;
+}
+.ksg-mobile .mobile-nav button {
+    width:16.666%; max-width:124px; background:transparent; color:#52665e; border-radius:10px;
+    font-size:10px; font-weight:550; padding:3px 1px; min-height:60px; line-height:1.2;
+}
+.ksg-mobile .mobile-nav button b {display:block; font-size:22px; line-height:1.35; font-weight:400}
+.ksg-mobile .mobile-nav button.active {color:#087f69; background:#edf6f0}
+.ksg-mobile dialog {width:min(640px,100%); max-width:100%; max-height:88vh; border-radius:24px 24px 0 0; margin:auto auto 0; padding:20px}
+.ksg-mobile dialog::backdrop {background:#132e2c88}
+.ksg-mobile .mobile-menu-head {display:flex; justify-content:space-between; align-items:center; gap:12px; margin-bottom:12px}
+.ksg-mobile .mobile-menu-head h2 {margin:0}
+.ksg-mobile .mobile-menu-body {display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px}
+.ksg-mobile .mobile-menu-body button {padding:10px 4px; min-width:0}
+.ksg-mobile .mobile-menu-body b:not(:empty) {padding-right:5px}
+.ksg-mobile #toast {bottom:82px; z-index:11}
+.ksg-mobile .calendar-grid button {min-height:34px}
+.ksg-mobile input,.ksg-mobile select,.ksg-mobile textarea {border-radius:11px}
+
+body.ksg-mobile{font:16px/1.55 system-ui,sans-serif;color:#202b36;background:#f5f8fa}
+body.ksg-mobile .mobile-header{background:#142637;padding:14px 18px}
+body.ksg-mobile .mobile-brand{font-size:23px;letter-spacing:1px}
+body.ksg-mobile .mobile-brand small{color:#65e8d8;font-size:12px;letter-spacing:.2px;margin-top:3px}
+body.ksg-mobile .mobile-gear{color:#e3edf3;background:#244153}
+body.ksg-mobile .mobile-status{color:#2c625e;background:#ebf6f4;font-size:12px}
+body.ksg-mobile button{background:#edf6f5;color:#085e59;min-height:44px}
+body.ksg-mobile button.primary{background:#08736f;color:#fff}
+body.ksg-mobile .mobile-nav{background:#142637;border-top-color:#244153;padding-bottom:max(8px,env(safe-area-inset-bottom))}
+body.ksg-mobile .mobile-nav button{background:transparent;color:#e3edf3;font-size:11px}
+body.ksg-mobile .mobile-nav button.active{background:#08736f;color:#fff}
+body.ksg-mobile .mobile-menu::backdrop{background:#14263799}
+body.ksg-mobile #app h1{font-size:25px;line-height:1.2}
+body.ksg-mobile #app :is(p,label),body.ksg-mobile #modal :is(p,label){color:#465769}
+body.ksg-mobile :is(label,input,select,textarea){font-size:15px}
+body.ksg-mobile :is(input:not([type=checkbox]),select,textarea){min-height:44px}
+body.ksg-mobile .tablewrap td{font-size:14px}
+body.ksg-mobile .tablewrap td :is(strong,small){font-size:inherit}
+body.ksg-mobile .card :is(h3,p){overflow-wrap:anywhere}
+body.ksg-mobile #modal{max-height:88dvh}
+body.ksg-mobile.locked{background:#eef3f6}
+body.ksg-mobile .authbrand{display:grid;grid-template-columns:48px 1fr;align-items:center;gap:0 12px;color:#142637;font-size:23px}
+body.ksg-mobile .authbrand small{grid-column:2;font-size:11px;letter-spacing:.35px;color:#465769}
+body.ksg-mobile .authbrand::before{
+ content:"";width:48px;height:48px;grid-row:span 2;border-radius:12px;background:#142637 center/28px no-repeat
+ url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 28 28' fill='none' stroke='%2353e2cf' stroke-width='1.7' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M3 6h14v14H3zM17 11h5l4 4v5h-9'/%3E%3Ccircle cx='8' cy='21' r='2.5'/%3E%3Ccircle cx='21' cy='21' r='2.5'/%3E%3C/svg%3E");
+}

@@ -1,0 +1,7 @@
+/build/
+/sdk/
+/tools/
+/signing/
+*.jks
+*.keystore
+*.p12
