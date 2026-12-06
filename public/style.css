@@ -91,3 +91,22 @@ dialog:has(.route-viewer){width:1100px;max-width:95vw}.route-map{width:100%;heig
     .chat-log {height: clamp(180px, 47dvh, 520px); padding-inline: 10px}
     .chat-bubble {max-width: 90%}
 }
+
+/* The Android WebView injects its own layout; keep its palette aligned with the workspace. */
+body.ksg-mobile{color:#202b36}
+body.ksg-mobile .mobile-header{background:#142637;color:#fff}
+body.ksg-mobile .mobile-brand small{color:#47ddcb}
+body.ksg-mobile .mobile-gear{background:#244153;color:#e3edf3}
+body.ksg-mobile .mobile-status{background:#edf6f5;color:#2c6964}
+body.ksg-mobile button{background:#edf6f5;color:#086963}
+body.ksg-mobile button.primary{background:#08736f;color:#fff}
+body.ksg-mobile .mobile-nav{background:#142637;border-top-color:#244153}
+body.ksg-mobile .mobile-nav button{background:transparent;color:#e3edf3}
+body.ksg-mobile .mobile-nav button.active{background:#08736f;color:#fff}
+body.ksg-mobile .mobile-menu::backdrop{background:#14263799}
+body.ksg-mobile.locked{background:#eef3f6}
+body.ksg-mobile .authbrand{display:flex;align-items:center;gap:12px;color:#142637;font-size:23px}
+body.ksg-mobile .authbrand::before{
+ content:"";width:48px;height:48px;flex:none;border-radius:12px;background:#142637 center/28px no-repeat
+ url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 28 28' fill='none' stroke='%2347ddcb' stroke-width='1.7' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M3 6h14v14H3zM17 11h5l4 4v5h-9'/%3E%3Ccircle cx='8' cy='21' r='2.5'/%3E%3Ccircle cx='21' cy='21' r='2.5'/%3E%3C/svg%3E");
+}
