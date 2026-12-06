@@ -138,15 +138,19 @@ function partnerRegistrationLabel(inn,ogrn){
  if(/^\d{10}$/.test(inn)||/^\d{13}$/.test(ogrn))return 'ОГРН';
  return 'ОГРН / ОГРНИП';
 }
-function partnerForm(id, fromContract=false){let p=db.partners.find(p=>p.id===id)||{};form('Карточка контрагента',field('name','Название',p.name)+select('role','Тип контрагента',['Грузоотправитель','Перевозчик','Оба'],partnerRole(p))+`<div>${field('inn','ИНН',p.inn)}<div class="actions"><button type="button" data-partner-lookup>Дополнить по ИНН</button>${fromContract?'':'<button type="button" class="primary" data-open-verification>Проверить по ИНН</button>'}</div><div class="help" role="status" data-partner-lookup-status></div><div data-partner-lookup-results></div><small data-registry-status>${esc(registryCheckText(p))}</small><input type="hidden" name="registryStatus" value="${esc(p.registryStatus||'')}"><input type="hidden" name="registryCheckedAt" value="${esc(p.registryCheckedAt||'')}"></div>`+field('contact','Контактное лицо',p.contact)+field('phone','Основной телефон',p.phone,'tel')+field('kpp','КПП',p.kpp)+`<label><span data-partner-registration-label>ОГРН / ОГРНИП</span><input name="ogrn" inputmode="numeric" value="${esc(p.ogrn||'')}"></label>`+field('address','Юридический адрес',p.address)+field('warehouseAddress','Адрес склада',p.warehouseAddress)+field('bank','Банк',p.bank)+`<div>${field('bik','БИК',p.bik)}<button type="button" data-bank-lookup>Найти банк по БИК</button><div class="help" role="status" data-bank-lookup-status></div></div>`+field('account','Расчётный счёт',p.account)+field('correspondentAccount','Корреспондентский счёт',p.correspondentAccount)+extraContactFields(p)+field('email','Почта',p.email,'email')+field('city','Город / район',p.city)+field('industry','Отрасль',p.industry)+field('website','Сайт',p.website)+field('checked','Дата проверки',p.checked,'date')+field('result','Результат проверки',p.result)+field('verificationSource','Источник проверки',p.verificationSource)+
- (p.verificationBy?`<small>Проверил: ${esc(p.verificationBy)}</small>`:'')+`<div style="grid-column:1/-1"><h3>Чек-лист документов</h3>${partnerDeletionInfo(p)}${id&&!fromContract?partnerDeletionButtons(p):''}${docs.map((d,i)=>`<label class="row"><span>${d}</span><input name="doc${i}" type="checkbox" ${(p.docs||[]).includes(i)?'checked':''}></label>`).join('')}<p>Отметки заполняются вручную и не подтверждают подлинность.</p>${id&&!fromContract?`<button type="button" onclick="noteForm('${id}')">Записать контакт / заметку</button> <button type="button" onclick="contractRegister('partners','${id}')">Договоры</button>`:''}${id?`<h3>История</h3>${history(id)}`:''}</div>`,`savePartner(this,'${id||''}')`);const card=$('#modal form');preparePartnerLookup(card,!id);prepareBankLookup(card);
+function partnerForm(id, fromContract=false){let p=db.partners.find(p=>p.id===id)||{};form('Карточка контрагента',field('name','Название',p.name)+select('role','Тип контрагента',['Грузоотправитель','Перевозчик','Оба'],partnerRole(p))+`<div>${field('inn','ИНН',p.inn)}<div class="actions"><button type="button" data-partner-lookup>Дополнить по ИНН</button>${fromContract?'':'<button type="button" class="primary" data-open-verification>Проверить по ИНН</button>'}</div><div class="help" role="status" data-partner-lookup-status></div><div data-partner-lookup-results></div><small data-registry-status>${esc(registryCheckText(p))}</small>${verificationSummary(p)}<input type="hidden" name="registryStatus" value="${esc(p.registryStatus||'')}"><input type="hidden" name="registryCheckedAt" value="${esc(p.registryCheckedAt||'')}"></div>`+field('contact','Контактное лицо',p.contact)+field('phone','Основной телефон',p.phone,'tel')+field('kpp','КПП',p.kpp)+`<label><span data-partner-registration-label>ОГРН / ОГРНИП</span><input name="ogrn" inputmode="numeric" value="${esc(p.ogrn||'')}"></label>`+field('address','Юридический адрес',p.address)+field('warehouseAddress','Адрес склада',p.warehouseAddress)+field('bank','Банк',p.bank)+`<div>${field('bik','БИК',p.bik)}<button type="button" data-bank-lookup>Найти банк по БИК</button><div class="help" role="status" data-bank-lookup-status></div></div>`+field('account','Расчётный счёт',p.account)+field('correspondentAccount','Корреспондентский счёт',p.correspondentAccount)+extraContactFields(p)+field('email','Почта',p.email,'email')+field('city','Город / район',p.city)+field('industry','Отрасль',p.industry)+field('website','Сайт',p.website)+field('checked','Дата проверки',p.checked,'date')+field('result','Результат проверки',p.result)+field('verificationSource','Источник проверки',p.verificationSource)+
+ (p.verificationBy?`<small>Проверил: ${esc(p.verificationBy)}</small>`:'')+`<div style="grid-column:1/-1"><h3>Чек-лист документов</h3>${partnerDeletionInfo(p)}${id&&!fromContract?partnerDeletionButtons(p):''}${docs.map((d,i)=>`<label class="row"><span>${d}</span><input name="doc${i}" type="checkbox" ${(p.docs||[]).includes(i)?'checked':''}></label>`).join('')}<p>Отметки заполняются вручную и не подтверждают подлинность.</p>${id&&!fromContract?`<button type="button" onclick="noteForm('${id}')">Записать контакт / заметку</button> <button type="button" onclick="contractRegister('partners','${id}')">Договоры</button>`:''}${id?`<h3>История</h3>${history(id)}`:''}</div>`,`savePartner(this,'${id||''}')`);const card=$('#modal form');
+ const original=new URLSearchParams(new FormData(card));
+ preparePartnerLookup(card,id,fields=>{
+  for(const name of fields)original.set(name,card.elements.namedItem(name).value);
+ });
+ prepareBankLookup(card);
  setupAddressPicker(card,'address',option=>{
   if(option.city&&!card.elements.city.value.trim())card.elements.city.value=option.city;
  });
  setupAddressPicker(card,'warehouseAddress');
  if(!fromContract){
   const button=card.querySelector('[data-open-verification]');
-  const original=JSON.stringify([...new FormData(card)]);
   const inn=card.elements.inn;
   const updateButton=()=>{button.disabled=!validInn(inn.value.replace(/\s/g,''));};
   updateButton();
@@ -154,7 +158,7 @@ function partnerForm(id, fromContract=false){let p=db.partners.find(p=>p.id===id
   button.addEventListener('click',()=>{
    const value=inn.value.replace(/\s/g,'');
    if(!validInn(value))return;
-   if(original!==JSON.stringify([...new FormData(card)])&&!confirm('В карточке есть несохранённые изменения. Перейти к проверке без сохранения?'))return;
+   if(original.toString()!==new URLSearchParams(new FormData(card)).toString()&&!confirm('В карточке есть несохранённые изменения. Перейти к проверке без сохранения?'))return;
    closeModal();
    go('Проверка');
    const input=$('#inn');
@@ -224,13 +228,13 @@ function prepareBankLookup(card){
   if(/^\d{9}$/.test(readBik()))timer=setTimeout(lookup,450);
  });
 }
-function preparePartnerLookup(card,isNew){
+function preparePartnerLookup(card,id,onSaved){
  const inn=card.elements.inn;
  const button=card.querySelector('[data-partner-lookup]');
  const status=card.querySelector('[data-partner-lookup-status]');
  const results=card.querySelector('[data-partner-lookup-results]');
  const filled=new Map();
- let timer, request=0, lastLookup=0;
+ let timer, request=0, lastLookup=0, saving=false;
  const readInn=()=>inn.value.replace(/\s/g,'');
  const ogrn=card.elements.ogrn;
  const registrationLabel=card.querySelector('[data-partner-registration-label]');
@@ -240,14 +244,18 @@ function preparePartnerLookup(card,isNew){
  updateRegistrationLabel();
  ogrn.addEventListener('input',updateRegistrationLabel);
  inn.inputMode='numeric';
- const apply=company=>{
+ const apply=async company=>{
+  const fields=[];
   let count=0;
   for(const name of ['name','kpp','ogrn','address']){
    const field=card.elements.namedItem(name);
    if(company[name]&&!field.value.trim()){
     field.value=company[name];
     filled.set(field,field.value);
+    fields.push(name);
     count++;
+   }else if(company[name]&&filled.get(field)===field.value&&field.value===company[name]){
+    fields.push(name);
    }
   }
   results.replaceChildren();
@@ -255,9 +263,52 @@ function preparePartnerLookup(card,isNew){
   card.elements.registryStatus.value=company.registryStatus||'';
   card.elements.registryCheckedAt.value=company.registryStatus?new Date().toISOString():'';
   card.querySelector('[data-registry-status]').textContent=registryCheckText(values(card));
-  status.textContent=count?'Реквизиты заполнены по данным DaData. Проверь их перед сохранением.':'Доступные реквизиты уже заполнены.';
+  const current=db.partners.find(partner=>partner.id===id);
+  if(!current||String(current.inn||'').replace(/\s/g,'')!==company.inn){
+   status.textContent=count?'Реквизиты заполнены. Нажми «Сохранить», чтобы записать карточку.':'Доступные реквизиты уже заполнены.';
+   return;
+  }
+  const updates={};
+  for(const name of fields){
+   if(!String(current[name]||'').trim())updates[name]=company[name];
+  }
+  if(company.registryStatus){
+   updates.registryStatus=company.registryStatus;
+   updates.registryCheckedAt=card.elements.registryCheckedAt.value;
+  }
+  if(!Object.keys(updates).length){
+   status.textContent='Доступные реквизиты уже заполнены.';
+   return;
+  }
+  if(busy){
+   status.textContent='Идёт другое сохранение. Повтори заполнение после его завершения.';
+   return;
+  }
+  const next=structuredClone(db),target=next.partners.find(partner=>partner.id===id);
+  Object.assign(target,updates);
+  const version=request;
+  saving=true;
+  button.disabled=true;
+  status.textContent='Сохраняем реквизиты DaData…';
+  try{
+   const saved=await persist(next);
+   if(version===request&&card.isConnected){
+    if(saved){
+     const savedFields=Object.keys(updates).filter(name=>card.elements.namedItem(name).value===updates[name]);
+     onSaved(savedFields);
+     for(const name of savedFields)filled.delete(card.elements.namedItem(name));
+    }
+    status.textContent=saved?'Реквизиты DaData сохранены в карточке.':'Реквизиты заполнены в форме. Изменения не сохранены.';
+   }
+  }catch(error){
+   if(version===request&&card.isConnected)status.textContent=error.message;
+  }finally{
+   saving=false;
+   button.disabled=false;
+  }
  };
  async function lookup(){
+  if(saving)return;
   clearTimeout(timer);
   const query=readInn();
   if(!validInn(query)){
@@ -284,7 +335,7 @@ function preparePartnerLookup(card,isNew){
    if(!candidates.length){
     status.textContent=matches.length?'Не найдено подразделение с указанным КПП. Проверь КПП в карточке.':'Организация с таким ИНН не найдена.';
    }else if(candidates.length===1){
-    apply(candidates[0]);
+    await apply(candidates[0]);
    }else{
     status.textContent='Выбери нужное подразделение по КПП и адресу.';
     for(const company of candidates){
@@ -316,7 +367,7 @@ function preparePartnerLookup(card,isNew){
   results.replaceChildren();
   button.disabled=false;
   status.textContent='';
-  if(isNew&&validInn(readInn()))timer=setTimeout(lookup,450);
+  if(!id&&validInn(readInn()))timer=setTimeout(lookup,450);
  });
 }
 function savePartner(f,id){let v=values(f);const contacts=[...f.querySelectorAll('.extra-contact')].map(el=>Object.fromEntries([...el.querySelectorAll('input')].map(x=>[x.dataset.key,x.value.trim()]))).filter(x=>x.phone);v.extraPhones=JSON.stringify(contacts);v.name=v.name.trim();if(!v.name)return toast('Укажи название');put('partners',{...db.partners.find(p=>p.id===id),...v,id:id||uid(),docs:docs.map((_,i)=>i).filter(i=>v['doc'+i])})}
@@ -339,6 +390,7 @@ function renderVerification(app){
    <div id="innResult" class="help" role="status">Введи ИНН для автоматического поиска в DaData.</div>
    <div class="actions">
     <button type="button" class="primary" data-save-registry-check disabled>Сохранить результат DaData</button>
+    <button type="button" data-return-partner hidden>Вернуться в карточку</button>
     <button type="button" data-record-check disabled>Записать ручную проверку</button>
    </div>
    <div data-saved-check></div>
@@ -348,7 +400,7 @@ function renderVerification(app){
  const input=app.querySelector('#inn'),status=app.querySelector('#innResult');
  const check=app.querySelector('[data-check-inn]'),copy=app.querySelector('[data-copy-inn]');
  const record=app.querySelector('[data-record-check]'),saved=app.querySelector('[data-saved-check]');
- const save=app.querySelector('[data-save-registry-check]');
+ const save=app.querySelector('[data-save-registry-check]'),back=app.querySelector('[data-return-partner]');
  let timer, request=0, lastLookup=0, registryResult=null, saving=false;
  const readInn=()=>input.value.replace(/\s/g,'');
  const findPartner=()=>{
@@ -359,6 +411,7 @@ function renderVerification(app){
   const valid=validInn(readInn()),partner=valid?findPartner():null;
   copy.disabled=!valid;
   record.disabled=!partner;
+  back.hidden=!partner||partner.id!==input.dataset.partnerId;
   save.disabled=saving||!partner||registryResult?.inn!==readInn()||
    Boolean(partner&&registryResult&&partner.registryStatus===registryResult.status&&partner.registryCheckedAt===registryResult.checkedAt);
   saved.innerHTML=partner?(partner.registryStatus?`<p>В карточке ${esc(partner.name)} · ${esc(registryCheckText(partner))}</p>`:'')+verificationSummary(partner):
@@ -400,6 +453,7 @@ function renderVerification(app){
     ${main.ogrn?`<div>${partnerRegistrationLabel(inn,main.ogrn)}: ${esc(main.ogrn)}</div>`:''}
     ${main.address?`<div>${esc(main.address)}</div>`:''}
     <small>Запрос выполнен ${esc(new Date(checkedAt).toLocaleString('ru-RU',{timeZone:'Europe/Moscow'}))} МСК</small>`;
+   if(registryResult&&input.dataset.partnerId===findPartner()?.id&&input.dataset.partnerId)await saveResult();
   }catch(error){
    if(isCurrent()){
     if(error.status===429&&retry)timer=setTimeout(()=>lookup(false),1100);
@@ -424,7 +478,7 @@ function renderVerification(app){
   try{await navigator.clipboard.writeText(readInn());toast('ИНН скопирован');}
   catch{input.select();toast('ИНН выделен. Скопируй его вручную.');}
  });
- save.addEventListener('click',async ()=>{
+ async function saveResult(){
   if(save.disabled||busy)return;
   const partner=findPartner(),result=registryResult;
   const next=structuredClone(db),target=next.partners.find(p=>p.id===partner.id);
@@ -433,10 +487,19 @@ function renderVerification(app){
   updateActions();
   try{
    if(await persist(next))toast('Результат DaData сохранён в карточке');
+  }catch(error){
+   toast(error.message);
   }finally{
    saving=false;
    updateActions();
   }
+ }
+ save.addEventListener('click',saveResult);
+ back.addEventListener('click',()=>{
+  const partner=findPartner();
+  if(!partner||busy)return;
+  go('Контрагенты');
+  partnerForm(partner.id);
  });
  record.addEventListener('click',()=>{
   const partner=findPartner();
