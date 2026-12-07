@@ -102,13 +102,15 @@ def public_tariffs(read=fetch):
         return sorted(filter(None, pool.map(extract, SOURCES.items())), key=lambda row: row['amount'])
 
 
+def city(value):
+    parts = [part.strip() for part in value.casefold().replace('ё', 'е').split(',')]
+    explicit = next((part[2:].lstrip('. ') for part in parts if re.match(r'^г[. ]', part)), '')
+    if explicit:
+        return explicit
+    return parts[0] if parts and re.fullmatch(r'[а-я][а-я -]*', parts[0]) else ''
+
+
 def search_tariffs(data, links, read=fetch):
-    def city(value):
-        parts = [part.strip() for part in value.casefold().replace('ё', 'е').split(',')]
-        explicit = next((part[2:].lstrip('. ') for part in parts if re.match(r'^г[. ]', part)), '')
-        if explicit:
-            return explicit
-        return parts[0] if parts and re.fullmatch(r'[а-я][а-я -]*', parts[0]) else ''
 
     origin, destination = city(data['from']), city(data['to'])
     if not origin or not destination or origin == destination:
@@ -175,3 +177,64 @@ def search_tariffs(data, links, read=fetch):
             rows.append({'url': link['url'], 'origin': urlsplit(link['url']).hostname,
                          'amount': amount, 'minimum': minimum, 'date': None, 'snippet': True})
     return rows
+
+
+_CYRILLIC = str.maketrans(dict(zip(
+    'абвгдежзийклмнопрстуфхцчшщъыьэюя ',
+    'a b v g d e zh z i y k l m n o p r s t u f kh ts ch sh shch - y - e yu ya -'.split(),
+)))
+
+
+def provider_tariffs(data, read=fetch):
+    origin, destination = city(data['from']), city(data['to'])
+    if not origin or not destination or origin == destination:
+        return []
+    slug = re.sub(r'-+', '-', f'{origin}-{destination}'.translate(_CYRILLIC))
+    route = (r'(?<!\w)' + re.escape(origin) + r'\s*[–—→-]\s*'
+             + re.escape(destination) + r'(?!\w)')
+    label = {
+        'Тент': 'тент', 'Изотерм': 'изотерма', 'Рефрижератор': 'рефрижератор',
+        'Открытый': 'борт',
+    }.get(data['body'])
+    if not label:
+        return []
+    capacity = {'1.50': 1, '3.00': 2, '5.00': 3, '10.00': 4, '20.00': 5}.get(data['weight'])
+    sources = []
+    if capacity:
+        cell = r'([\d ]+ руб\.|дог\.)'
+        table = (r'1,5 тонны 3 тонны 5 тонн 10 тонн 20 тонн цены на грузоперевозки\s+'
+                 + route + r' цена актуальна и для маршрута\s+')
+        # Limit the lookup to the verified table and select the requested column.
+        sources.append((f'https://www.povoz.ru/{slug}', 'Повоз', table,
+                        r'\b' + label + ' ' + r'\s+'.join([cell] * 5), capacity, False))
+    if data['weight'] == '20.00':
+        label_forus = {'тент': 'тент', 'изотерма': 'термос', 'рефрижератор': 'реф', 'борт': 'борт'}[label]
+        sources.append((f'https://foruslogistics.ru/napravleniya/fury-{slug}/', 'Форус',
+                        r'цены на грузоперевозки\s+' + route,
+                        rf'фура [а-я]+ 20 тонн \({label_forus}\) от ([\d ]+) руб', 1, True))
+
+    def extract(source):
+        url, name, table_pattern, row_pattern, column, minimum = source
+        try:
+            page = read(Request(url, headers={'User-Agent': 'KSG-CRM/1.0'})).decode('utf-8')
+        except (OSError, ValueError):
+            return None
+        page = re.sub(r'<(script|style)\b[^>]*>.*?</\1>', ' ', page, flags=re.I | re.S)
+        plain = ' '.join(html.unescape(re.sub(r'<[^>]+>', ' ', page)).casefold().replace('ё', 'е').split())
+        start = re.search(table_pattern, plain)
+        if not start:
+            return None
+        block = plain[start.end():start.end() + 550]
+        if name == 'Форус':
+            block = re.match(r'(?:\s*фура [а-я]+ 20 тонн \([а-я]+\) от [\d ]+ руб\.?){1,5}', block)
+            block = block[0] if block else ''
+        match = re.search(row_pattern, block)
+        if not match or not re.search(r'\d', match[column]):
+            return None
+        amount = int(re.sub(r'[^\d]', '', match[column]))
+        if not 0 < amount <= 1_000_000_000:
+            return None
+        return {'url': url, 'origin': name, 'amount': amount, 'minimum': minimum, 'date': None}
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        return sorted(filter(None, pool.map(extract, sources)), key=lambda row: row['amount'])

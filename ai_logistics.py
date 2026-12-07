@@ -1,6 +1,6 @@
 """Manual freight analyses and traceable market observations."""
 from datetime import date, datetime, timedelta, timezone
-from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
+from decimal import Decimal, InvalidOperation, ROUND_DOWN, ROUND_HALF_UP
 import json
 import re
 import uuid
@@ -145,6 +145,31 @@ def calculate(data):
     }.items()}
 
 
+def carrier_budget(payload, route):
+    if payload.get('client') in (None, ''):
+        return None
+    mode, rate = vat_terms(payload, 'client')
+    result = calculate({**route, 'client': str(number(payload, 'client', 'Ставка заказчика')),
+                        'clientVatMode': mode, 'clientVatRate': rate, 'carrier': '0',
+                        'extras': str(number(payload, 'extras', 'Дополнительные расходы'))})
+    base = Decimal(result['beforeTax'])
+    minimum_tax = Decimal(result['minimumTax'])
+    target = rounded(Decimal(result['revenue']) * Decimal('0.10'))
+    required = max(target + minimum_tax, target / Decimal('0.80'))
+    return {
+        'ceiling': str(max(Decimal(0), base - minimum_tax)),
+        'target': str(max(Decimal(0), base - required).quantize(MONEY, rounding=ROUND_DOWN)),
+    }
+
+
+def checked_tariffs(data):
+    tariffs = logistics_web.provider_tariffs(data)
+    if logistics_web.matches_pilot_route(data):
+        known_urls = {row['url'] for row in tariffs}
+        tariffs.extend(row for row in logistics_web.public_tariffs() if row['url'] not in known_urls)
+    return sorted(tariffs, key=lambda row: row['amount'])
+
+
 def lane(data):
     return json.dumps([' '.join((data.get(key) or '').split()).casefold() for key in ('from', 'to')],
                       ensure_ascii=False)
@@ -275,8 +300,8 @@ def register_ai_logistics(app, db, audit):
     @app.post('/api/ai-logistics/public-tariffs')
     def ai_public_tariffs():
         data = route_terms(request.json)
-        supported = logistics_web.matches_pilot_route(data)
-        return jsonify(tariffs=logistics_web.public_tariffs() if supported else [], links=[])
+        budget = carrier_budget(request.json, data)
+        return jsonify(tariffs=checked_tariffs(data), links=[], carrierBudget=budget)
 
     @app.post('/api/ai-logistics/web-search')
     def ai_web_search():
@@ -287,6 +312,7 @@ def register_ai_logistics(app, db, audit):
             abort(400, 'Подтверди запуск поиска')
         data = route_terms(request.json)
         route_matches = logistics_web.matches_pilot_route(data)
+        budget = carrier_budget(request.json, data)
         folder = app.config['KSG_YANDEX_SEARCH_FOLDER']
         key = app.config['KSG_YANDEX_SEARCH_KEY']
         if production:
@@ -330,13 +356,13 @@ def register_ai_logistics(app, db, audit):
             abort(502, f'Yandex Search API вернул HTTP {error.code}. Автоповтора нет.')
         except (OSError, ValueError, KeyError, ParseError):
             abort(502, 'Не удалось прочитать ответ поиска. Автоповтора нет.')
-        tariffs = logistics_web.public_tariffs() if route_matches else []
+        tariffs = checked_tariffs(data)
         verified_urls = {row['url'] for row in tariffs}
         tariffs.extend(row for row in logistics_web.search_tariffs(data, links)
                        if row['url'] not in verified_urls)
         tariffs.sort(key=lambda row: row['amount'])
         return jsonify(links=[{'url': link['url'], 'title': link['title']} for link in links],
-                       tariffs=tariffs, replay=replay)
+                       tariffs=tariffs, replay=replay, carrierBudget=budget)
 
     @app.post('/api/ai-logistics/observations')
     def ai_add_observation():

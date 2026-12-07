@@ -238,21 +238,35 @@ function enableLogisticsRateSearch(form){
    closeModal();
   });
  });
+ const budgetFields=['client','clientVatMode','clientVatRate','extras'];
+ const budgetValues=()=>Object.fromEntries(budgetFields.filter(name=>!form.elements[name].disabled)
+  .map(name=>[name,form.elements[name].value.trim()|| (name==='extras'?'0':'')]));
+ for(const name of budgetFields){
+  form.elements[name].addEventListener('input',()=>webResults.replaceChildren());
+ }
  async function runWebSearch(route,key,button=webButton){
   if([webButton,publicButton,paidButton].some(control=>control?.disabled))return;
-  const original=JSON.stringify(route);
+  const terms=budgetValues();
+  const original=JSON.stringify({...route,...terms});
+  const isCurrent=()=>form.isConnected&&original===JSON.stringify({...routeValues(),...budgetValues()});
   button.disabled=true;
   webResults.textContent='Ищем опубликованные тарифы…';
   try{
    const result=button===publicButton
-    ?await api('/ai-logistics/public-tariffs','POST',route)
-    :await api('/ai-logistics/web-search','POST',{...route,confirmed:true,...(key?{trialKey:key}:button===webButton?{replay:true}:{})});
-   if(!form.isConnected||original!==JSON.stringify(routeValues()))return;
+    ?await api('/ai-logistics/public-tariffs','POST',{...route,...terms})
+    :await api('/ai-logistics/web-search','POST',{...route,...terms,confirmed:true,...(key?{trialKey:key}:button===webButton?{replay:true}:{})});
+   if(!isCurrent())return;
    const max=Math.max(1,...result.tariffs.map(row=>row.amount),
     Number(form.elements.client.value)||0,Number(carrier.value)||0);
    const comparison=(title,value)=>Number(value)>0?`<div><strong>${title} · ${logisticsMoney(value)}</strong>
     <meter min="0" max="${max}" value="${Number(value)}" aria-label="${title}"></meter></div>`:'';
-   webResults.innerHTML=`<section class="ai-web-tariffs"><h3>Опубликованные тарифы</h3>
+   const budget=result.carrierBudget;
+   webResults.innerHTML=`<section class="ai-web-tariffs">${budget?`<div>
+    <strong>${Number(budget.target)>0?`Рекомендованная ставка для поиска машины · до ${logisticsMoney(budget.target)}`:'При этих условиях нет бюджета на машину с целевой прибылью'}</strong>
+    <small>Расчётный ориентир на весь рейс с учётом НДС перевозчика. Цель — прибыль 10% выручки без НДС после расходов и оценочного АУСН.</small>
+    <small>Предел без убытка: ${logisticsMoney(budget.ceiling)}</small></div>`:
+    '<p>Укажи ставку заказчика, чтобы получить рекомендованный бюджет на машину.</p>'}
+    <h3>Опубликованные тарифы</h3>
     <p>${result.replay?'Поиск по сохранённой выдаче теста. ':''}Цены за рейс из открытых источников. НДС и условия оплаты уточняй у источника.</p>
     ${comparison('Ставка заказчика',form.elements.client.value)}${comparison('Ставка перевозчика',carrier.value)}
     ${result.tariffs.map((row,index)=>`<div><a class="link" target="_blank" rel="noopener noreferrer" href="${esc(row.url)}">${esc(row.origin)} ↗</a>
@@ -271,7 +285,7 @@ function enableLogisticsRateSearch(form){
      message.textContent='Публичный тариф подставлен для сценария. Уточни НДС и оплату перед расчётом.';
     });
    }
-  }catch(error){if(form.isConnected&&original===JSON.stringify(routeValues()))webResults.textContent=error.message}
+  }catch(error){if(isCurrent())webResults.textContent=error.message}
   finally{button.disabled=false}
  }
  form.querySelector('[data-add-source]').addEventListener('click',()=>{
