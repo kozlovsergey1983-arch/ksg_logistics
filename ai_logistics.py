@@ -18,6 +18,7 @@ PAYMENT_MODES = ('prepaid', 'on_delivery', 'deferred')
 MONEY = Decimal('0.01')
 MSK = timezone(timedelta(hours=3))
 AI_SCHEMA = [
+    'CREATE TABLE IF NOT EXISTS logistics_web_months (month TEXT PRIMARY KEY, requests INTEGER NOT NULL)',
     'CREATE TABLE IF NOT EXISTS logistics_web_trials (id INTEGER PRIMARY KEY, created TEXT NOT NULL)',
     """CREATE TABLE IF NOT EXISTS logistics_analyses (
         id TEXT PRIMARY KEY, actor TEXT NOT NULL REFERENCES users(id),
@@ -271,9 +272,16 @@ def register_ai_logistics(app, db, audit):
         with db() as q:
             return jsonify(market=market(q, data), crm=crm_offers(q, data))
 
+    @app.post('/api/ai-logistics/public-tariffs')
+    def ai_public_tariffs():
+        data = route_terms(request.json)
+        supported = logistics_web.matches_pilot_route(data)
+        return jsonify(tariffs=logistics_web.public_tariffs() if supported else [], links=[])
+
     @app.post('/api/ai-logistics/web-search')
     def ai_web_search():
-        if app.config['APP_ENV'] != 'test' or g.user['role'] not in ('owner', 'admin'):
+        production = app.config['APP_ENV'] == 'production'
+        if app.config['APP_ENV'] not in ('test', 'production') or g.user['role'] not in ('owner', 'admin'):
             abort(403)
         if request.json.get('confirmed') is not True:
             abort(400, 'Подтверди запуск поиска')
@@ -281,7 +289,12 @@ def register_ai_logistics(app, db, audit):
         route_matches = logistics_web.matches_pilot_route(data)
         folder = app.config['KSG_YANDEX_SEARCH_FOLDER']
         key = app.config['KSG_YANDEX_SEARCH_KEY']
-        if 'trialKey' in request.json:
+        if production:
+            if 'trialKey' in request.json or request.json.get('replay') is True:
+                abort(400, 'Для рабочего поиска используется ключ сервера')
+            if not (folder and key):
+                abort(503, 'На рабочем сервере не настроен Yandex Search API')
+        elif 'trialKey' in request.json:
             key = request.json['trialKey']
             if not isinstance(key, str) or not re.fullmatch(r'[A-Za-z0-9_-]{20,300}', key):
                 abort(400, 'Вставь секретную часть API-ключа без пробелов')
@@ -291,7 +304,14 @@ def register_ai_logistics(app, db, audit):
         replay = request.json.get('replay') is True or not (folder and key)
         if replay and (not sample or not route_matches):
             abort(503, 'Для поиска по этому маршруту нужен ключ Yandex Search API на тестовом сервере')
-        if not replay:
+        if production:
+            with db() as q:
+                if not q("""INSERT INTO logistics_web_months (month, requests) VALUES (?, 1)
+                         ON CONFLICT (month) DO UPDATE SET requests=logistics_web_months.requests + 1
+                         WHERE logistics_web_months.requests < 4""",
+                         (datetime.now(MSK).strftime('%Y-%m'),)).rowcount:
+                    abort(429, 'Месячный лимит поиска в Яндексе исчерпан (4 запроса)')
+        elif not replay:
             with db() as q:
                 if not q("""INSERT INTO logistics_web_trials
                          SELECT slot,? FROM (SELECT 1 AS slot UNION ALL SELECT 2) AS slots

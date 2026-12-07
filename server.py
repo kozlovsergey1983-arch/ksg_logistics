@@ -236,7 +236,13 @@ def create_app(config=None):
         return jsonify(user=public_user(u) if u else None, csrf=session['csrf'],
                        aiLogistics=bool(u and app.config['AI_LOGISTICS_ENABLED'] and not session.get('mobile_member')),
                        aiWebSearch=bool(u and u['role'] in ('owner', 'admin') and app.config['APP_ENV'] == 'test'
-                                        and app.config['AI_LOGISTICS_ENABLED'] and not session.get('mobile_member')))
+                                        and app.config['AI_LOGISTICS_ENABLED'] and not session.get('mobile_member')),
+                       aiPublicTariffs=bool(u and app.config['APP_ENV'] == 'production'
+                                            and app.config['AI_LOGISTICS_ENABLED'] and not session.get('mobile_member')),
+                       aiPaidSearch=bool(u and u['role'] in ('owner', 'admin')
+                                         and app.config['APP_ENV'] == 'production'
+                                         and app.config['AI_LOGISTICS_ENABLED'] and not session.get('mobile_member')
+                                         and app.config['KSG_YANDEX_SEARCH_FOLDER'] and app.config['KSG_YANDEX_SEARCH_KEY']))
 
     @app.post('/api/login')
     def login():
