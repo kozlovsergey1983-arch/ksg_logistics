@@ -22,6 +22,54 @@ const workspaceIcons={
 function workspaceIcon(name){
  return `<svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${workspaceIcons[name]}</svg>`;
 }
+let workspaceMenuOrder=null;
+function workspaceAdditionalSections(){
+ const sections=['Документы','Договоры','Проверка','Календарь','Шаблоны','Заметки','Мессенджер'];
+ if(currentUser.role!=='member')sections.push('Пользователи');
+ return sections;
+}
+function workspaceMenuForm(){
+ const all=[...workspaceSections.map(([name])=>name),...workspaceAdditionalSections()];
+ const configured=(workspaceMenuOrder??workspaceSections.map(([name])=>name)).filter(name=>all.includes(name));
+ const renderEditor=()=>{
+  const row=(name,index)=>`<li><span>${name}</span><div class="calendar-agenda-actions">
+   ${index<0?`<button data-menu-add="${all.indexOf(name)}">В основное</button>`:`
+   <button aria-label="Поднять ${name}" data-menu-up="${index}" ${index===0?'disabled':''}>↑</button>
+   <button aria-label="Опустить ${name}" data-menu-down="${index}" ${index===configured.length-1?'disabled':''}>↓</button>
+   <button data-menu-remove="${index}">В «Ещё»</button>`}</div></li>`;
+  show(`<h2>Настроить меню</h2><section class="workspace-menu-editor">
+   <h3>Основное меню</h3><ul>${configured.map(row).join('')}</ul>
+   <h3>В разделе «Ещё»</h3><ul>${all.filter(name=>!configured.includes(name)).map(name=>row(name,-1)).join('')}</ul>
+   <div class="actions"><button data-menu-reset>Вернуть стандартное</button><button onclick="closeModal()">Отмена</button>
+   <button class="primary" data-menu-save>Сохранить</button></div></section>`);
+  const editor=$('#modal .workspace-menu-editor');
+  editor.onclick=async event=>{
+   const button=event.target.closest('button');
+   if(!button)return;
+   const {menuUp,menuDown,menuAdd,menuRemove,menuSave,menuReset}=button.dataset;
+   if(menuSave!==undefined||menuReset!==undefined){
+    button.disabled=true;
+    try{
+     const result=await api('/menu','PUT',{order:menuReset!==undefined?null:configured});
+     workspaceMenuOrder=result.menuOrder;
+     $('#workspaceNav').dataset.page='';
+     renderWorkspaceNav();
+     closeModal();
+    }catch(error){button.disabled=false;toast(error.message)}
+    return;
+   }
+   if(menuAdd!==undefined)configured.push(all[Number(menuAdd)]);
+   else if(menuRemove!==undefined)configured.splice(Number(menuRemove),1);
+   else if(menuUp!==undefined||menuDown!==undefined){
+    const from=Number(menuUp??menuDown), to=from+(menuUp!==undefined?-1:1);
+    [configured[from],configured[to]]=[configured[to],configured[from]];
+   }else return;
+   renderEditor();
+  };
+ };
+ renderEditor();
+}
+
 function renderWorkspaceNav(){
  const nav=$('#workspaceNav');
  if(nav.dataset.page===page&&nav.dataset.role===currentUser.role&&nav.dataset.actor===currentUser.id)return;
@@ -35,10 +83,19 @@ function renderWorkspaceNav(){
    <div class="nav-members">${names.map(name=>entry(name)).join('')}</div>
   </details>`;
  };
- const more=['Проверка','Календарь','Шаблоны','Заметки','Мессенджер'];
- if(currentUser.role!=='member')more.push('Пользователи');
- nav.innerHTML=workspaceSections.map(([name,icon])=>entry(name,icon)).join('')+
-  group('documents','Документы','file',['Документы','Договоры'])+group('more','Ещё','more',more);
+ const extra=workspaceAdditionalSections();
+ const all=[...workspaceSections.map(([name])=>name),...extra];
+ const icons=Object.fromEntries(workspaceSections);
+ const settings='<button type="button" class="nav-menu-settings" onclick="workspaceMenuForm()">Настроить меню</button>';
+ if(workspaceMenuOrder===null){
+  nav.innerHTML=workspaceSections.map(([name,icon])=>entry(name,icon)).join('')+
+   group('documents','Документы','file',extra.slice(0,2))+group('more','Ещё','more',extra.slice(2))+settings;
+ }else{
+  const pinned=workspaceMenuOrder.filter(name=>all.includes(name));
+  const others=all.filter(name=>!pinned.includes(name));
+  nav.innerHTML=pinned.map(name=>entry(name,icons[name]||'file')).join('')+
+   (others.length?group('more','Ещё','more',others):'')+settings;
+ }
  nav.dataset.page=page;
  nav.dataset.role=currentUser.role;
  nav.dataset.actor=currentUser.id;

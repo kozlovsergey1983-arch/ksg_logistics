@@ -5,6 +5,7 @@ import json
 import re
 import uuid
 from urllib.error import HTTPError
+from urllib.parse import urlsplit
 from xml.etree.ElementTree import ParseError
 
 import logistics_web
@@ -18,6 +19,12 @@ PAYMENT_MODES = ('prepaid', 'on_delivery', 'deferred')
 MONEY = Decimal('0.01')
 MSK = timezone(timedelta(hours=3))
 AI_SCHEMA = [
+    'CREATE TABLE IF NOT EXISTS logistics_search_locks (fingerprint TEXT PRIMARY KEY, attempt TEXT NOT NULL, started BIGINT NOT NULL)',
+    '''CREATE TABLE IF NOT EXISTS logistics_search_history (
+        id TEXT PRIMARY KEY, route TEXT NOT NULL, fingerprint TEXT NOT NULL,
+        started BIGINT NOT NULL, terms TEXT NOT NULL, result TEXT, error TEXT)''',
+    'CREATE INDEX IF NOT EXISTS logistics_search_history_route ON logistics_search_history(route, started)',
+
     'CREATE TABLE IF NOT EXISTS logistics_web_days (day TEXT PRIMARY KEY, requests INTEGER NOT NULL)',
     'CREATE TABLE IF NOT EXISTS logistics_web_trials (id INTEGER PRIMARY KEY, created TEXT NOT NULL)',
     """CREATE TABLE IF NOT EXISTS logistics_analyses (
@@ -303,12 +310,30 @@ def register_ai_logistics(app, db, audit):
         budget = carrier_budget(request.json, data)
         return jsonify(tariffs=checked_tariffs(data), links=[], carrierBudget=budget)
 
+    def paid_remaining(q):
+        row = q('SELECT requests FROM logistics_web_days WHERE day=?', (today().isoformat(),)).fetchone()
+        return 100 - row['requests'] if row else 100
+
+    @app.get('/api/ai-logistics/web-search/quota')
+    def ai_web_quota():
+        if app.config['APP_ENV'] != 'production' or g.user['role'] not in ('owner', 'admin'):
+            abort(403)
+        with db() as q:
+            return jsonify(remaining=paid_remaining(q))
+
+    def search_history(q, route, current):
+        rows = q("""SELECT id, started, terms, result FROM logistics_search_history
+            WHERE route=? AND id<>? AND result IS NOT NULL ORDER BY started DESC, id DESC""",
+                 (route, current)).fetchall()
+        return [{'at': datetime.fromtimestamp(row['started'], MSK).isoformat(),
+                 'terms': json.loads(row['terms']), **json.loads(row['result'])} for row in rows]
+
     @app.post('/api/ai-logistics/web-search')
     def ai_web_search():
         production = app.config['APP_ENV'] == 'production'
         if app.config['APP_ENV'] not in ('test', 'production') or g.user['role'] not in ('owner', 'admin'):
             abort(403)
-        if request.json.get('confirmed') is not True:
+        if not production and request.json.get('confirmed') is not True:
             abort(400, 'Подтверди запуск поиска')
         data = route_terms(request.json)
         route_matches = logistics_web.matches_pilot_route(data)
@@ -330,13 +355,38 @@ def register_ai_logistics(app, db, audit):
         replay = request.json.get('replay') is True or not (folder and key)
         if replay and (not sample or not route_matches):
             abort(503, 'Для поиска по этому маршруту нужен ключ Yandex Search API на тестовом сервере')
+        attempt = str(uuid.uuid4())
         if production:
+            now = datetime.now(MSK)
+            started = int(now.timestamp())
+            normalized = {key: logistics_web.city(data[key]) or ' '.join(data[key].casefold().split())
+                          for key in ('from', 'to')}
+            route = lane(normalized)
+            fingerprint = json.dumps([route, data['weight'], data['body']], ensure_ascii=False)
+            terms = {key: data[key] for key in ('from', 'to', 'weight', 'body')}
             with db() as q:
+                reserved = q("""INSERT INTO logistics_search_locks (fingerprint, attempt, started) VALUES (?, ?, ?)
+                    ON CONFLICT(fingerprint) DO UPDATE SET attempt=excluded.attempt, started=excluded.started
+                    WHERE logistics_search_locks.started <= ?""",
+                    (fingerprint, attempt, started, started - 86400)).rowcount
+                if not reserved:
+                    previous = q("""SELECT h.id,h.result,h.error,h.started FROM logistics_search_history h
+                        JOIN logistics_search_locks l ON l.attempt=h.id WHERE l.fingerprint=?""",
+                                 (fingerprint,)).fetchone()
+                    remaining = paid_remaining(q)
+                    if previous['result'] is None:
+                        return jsonify(error=previous['error'] or 'Поиск по этому маршруту уже выполняется',
+                                       remaining=remaining), 409
+                    return jsonify(**json.loads(previous['result']), cached=True, remaining=remaining,
+                                   searchedAt=datetime.fromtimestamp(previous['started'], MSK).isoformat(),
+                                   history=search_history(q, route, previous['id']), carrierBudget=budget)
                 if not q("""INSERT INTO logistics_web_days (day, requests) VALUES (?, 1)
                          ON CONFLICT (day) DO UPDATE SET requests=logistics_web_days.requests + 1
                          WHERE logistics_web_days.requests < 100""",
-                         (datetime.now(MSK).date().isoformat(),)).rowcount:
+                         (now.date().isoformat(),)).rowcount:
                     abort(429, 'Суточный лимит поиска в Яндексе исчерпан (100 запросов по Москве)')
+                q("""INSERT INTO logistics_search_history (id,route,fingerprint,started,terms)
+                     VALUES (?,?,?,?,?)""", (attempt, route, fingerprint, started, json.dumps(terms)))
         elif not replay:
             with db() as q:
                 if not q("""INSERT INTO logistics_web_trials
@@ -352,17 +402,31 @@ def register_ai_logistics(app, db, audit):
             else:
                 query = f"{data['from']} {data['to']} грузоперевозки {data['body']} {data['weight']} т цена за рейс"
                 links = logistics_web.search(query, folder, key)
-        except HTTPError as error:
-            abort(502, f'Yandex Search API вернул HTTP {error.code}. Автоповтора нет.')
-        except (OSError, ValueError, KeyError, ParseError):
-            abort(502, 'Не удалось прочитать ответ поиска. Автоповтора нет.')
+        except (OSError, ValueError, KeyError, ParseError) as error:
+            message = (f'Yandex Search API вернул HTTP {error.code}.' if isinstance(error, HTTPError)
+                       else 'Не удалось прочитать ответ поиска.')
+            if production:
+                with db() as q:
+                    q('UPDATE logistics_search_history SET error=? WHERE id=?', (message, attempt))
+                    return jsonify(error=message + ' Повторный платный поиск доступен через 24 часа.',
+                                   remaining=paid_remaining(q)), 502
+            abort(502, message + ' Автоповтора нет.')
         tariffs = checked_tariffs(data)
-        verified_urls = {row['url'] for row in tariffs}
-        tariffs.extend(row for row in logistics_web.search_tariffs(data, links)
-                       if row['url'] not in verified_urls)
+        seen_sources = {urlsplit(row['url']).hostname.removeprefix('www.') for row in tariffs}
+        for row in logistics_web.search_tariffs(data, links):
+            source = urlsplit(row['url']).hostname.removeprefix('www.')
+            if source not in seen_sources:
+                seen_sources.add(source)
+                tariffs.append(row)
         tariffs.sort(key=lambda row: row['amount'])
-        return jsonify(links=[{'url': link['url'], 'title': link['title']} for link in links],
-                       tariffs=tariffs, replay=replay, carrierBudget=budget)
+        result = {'links': [{'url': link['url'], 'title': link['title']} for link in links],
+                  'tariffs': tariffs}
+        if production:
+            with db() as q:
+                q('UPDATE logistics_search_history SET result=? WHERE id=?', (json.dumps(result), attempt))
+                return jsonify(**result, carrierBudget=budget, searchedAt=now.isoformat(),
+                               history=search_history(q, route, attempt), remaining=paid_remaining(q))
+        return jsonify(**result, replay=replay, carrierBudget=budget)
 
     @app.post('/api/ai-logistics/observations')
     def ai_add_observation():

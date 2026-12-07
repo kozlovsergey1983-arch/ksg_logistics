@@ -81,7 +81,7 @@ function renderAiLogistics(app,item){
     <div class="ai-carrier-rates">
      <div class="actions"><button type="button" data-find-rates>Подобрать ставку</button>
       ${document.body.dataset.aiWebSearch==='enabled'?'<button type="button" data-yandex-rates>Найти тарифы в Яндексе</button>':document.body.dataset.aiPublicTariffs==='enabled'?'<button type="button" data-public-rates>Проверить опубликованные тарифы</button>':''}
-      ${document.body.dataset.aiPaidSearch==='enabled'?'<button type="button" data-paid-rates>Найти тарифы в Яндексе</button>':''}
+      ${document.body.dataset.aiPaidSearch==='enabled'?'<button type="button" data-paid-rates>Найти тарифы в Яндексе</button><small data-paid-quota role="status"></small>':''}
       <button type="button" data-add-source>Добавить ставку из источника</button></div>
      <p data-rate-message role="status">Укажи маршрут и параметры машины. Ставку перевозчика для поиска вводить не нужно.</p>
      <div data-rate-options></div><div data-yandex-results></div>
@@ -203,10 +203,18 @@ function enableLogisticsRateSearch(form){
  const publicButton=form.querySelector('[data-public-rates]');
  const paidButton=form.querySelector('[data-paid-rates]');
  publicButton?.addEventListener('click',()=>ready()?runWebSearch(routeValues(),undefined,publicButton):find());
+ const quota=form.querySelector('[data-paid-quota]');
+ async function updateQuota(remaining){
+  if(!quota)return;
+  try{
+   if(remaining==null)remaining=(await api('/ai-logistics/web-search/quota')).remaining;
+   quota.textContent=`Осталось сегодня: ${remaining} из 100`;
+  }catch{quota.textContent='Не удалось проверить лимит'}
+ }
+ if(quota)updateQuota();
  paidButton?.addEventListener('click',()=>{
   if(!ready()){find();return}
-  if(confirm('Запустить платный запрос к Яндексу? Около 0,49 ₽ за запрос, до 100 запросов в сутки по московскому времени на всю CRM.'))
-   runWebSearch(routeValues(),undefined,paidButton);
+  runWebSearch(routeValues(),undefined,paidButton);
  });
  webButton?.addEventListener('click',()=>{
   if(!ready()){find();return}
@@ -255,18 +263,29 @@ function enableLogisticsRateSearch(form){
    const result=button===publicButton
     ?await api('/ai-logistics/public-tariffs','POST',{...route,...terms})
     :await api('/ai-logistics/web-search','POST',{...route,...terms,confirmed:true,...(key?{trialKey:key}:button===webButton?{replay:true}:{})});
+   if(button===paidButton)updateQuota(result.remaining);
    if(!isCurrent())return;
    const max=Math.max(1,...result.tariffs.map(row=>row.amount),
     Number(form.elements.client.value)||0,Number(carrier.value)||0);
    const comparison=(title,value)=>Number(value)>0?`<div><strong>${title} · ${logisticsMoney(value)}</strong>
     <meter min="0" max="${max}" value="${Number(value)}" aria-label="${title}"></meter></div>`:'';
    const budget=result.carrierBudget;
+   const searchTime=value=>new Date(value).toLocaleString('ru-RU',{timeZone:'Europe/Moscow',dateStyle:'short',timeStyle:'short'});
+   const earlier=result.history?.length?`<details><summary>Ранее по этому маршруту · ${result.history.length}</summary>
+    ${result.history.map(search=>`<section class="ai-search-history"><strong>${searchTime(search.at)} МСК</strong>
+    <p>${esc(search.terms.body)} · ${esc(Number(search.terms.weight))} т</p>
+    ${search.tariffs.length?`<ul>${search.tariffs.map(row=>`<li><a href="${esc(row.url)}" target="_blank" rel="noopener noreferrer">${esc(row.origin)} ↗</a>
+       · ${row.minimum?'от ':''}${logisticsMoney(row.amount)}</li>`).join('')}</ul>`:'<p>Подходящих цен в тот раз не нашлось.</p>'}
+    ${search.links.length?`<details><summary>Ссылки из выдачи</summary><ul>${search.links.map(link=>
+     `<li><a href="${esc(link.url)}" target="_blank" rel="noopener noreferrer">${esc(link.title)} ↗</a></li>`).join('')}</ul></details>`:''}
+    </section>`).join('')}</details>`:'';
    webResults.innerHTML=`<section class="ai-web-tariffs">${budget?`<div>
     <strong>${Number(budget.target)>0?`Рекомендованная ставка для поиска машины · до ${logisticsMoney(budget.target)}`:'При этих условиях нет бюджета на машину с целевой прибылью'}</strong>
     <small>Расчётный ориентир на весь рейс с учётом НДС перевозчика. Цель — прибыль 10% выручки без НДС после расходов и оценочного АУСН.</small>
     <small>Предел без убытка: ${logisticsMoney(budget.ceiling)}</small></div>`:
     '<p>Укажи ставку заказчика, чтобы получить рекомендованный бюджет на машину.</p>'}
     <h3>Опубликованные тарифы</h3>
+    ${result.searchedAt?`<p>${result.cached?'Сохранённая выдача':'Новый поиск'} · ${searchTime(result.searchedAt)} МСК</p>`:''}
     <p>${result.replay?'Поиск по сохранённой выдаче теста. ':''}Цены за рейс из открытых источников. НДС и условия оплаты уточняй у источника.</p>
     ${comparison('Ставка заказчика',form.elements.client.value)}${comparison('Ставка перевозчика',carrier.value)}
     ${result.tariffs.map((row,index)=>`<div><a class="link" target="_blank" rel="noopener noreferrer" href="${esc(row.url)}">${esc(row.origin)} ↗</a>
@@ -275,8 +294,9 @@ function enableLogisticsRateSearch(form){
      <meter min="0" max="${max}" value="${row.amount}" aria-label="${esc(row.origin)}"></meter>
      <button type="button" data-web-quote="${index}">Посчитать по этой цене</button></div>`).join('')||
      '<p>Для этих параметров нет подтверждённых публичных тарифов.</p>'}
+    ${result.tariffs.length===1?'<p>Найдена одна подходящая цена. Других подтверждённых вариантов пока нет.</p>':''}
     ${result.links.length?`<details><summary>Страницы из выдачи</summary><ul>${result.links.map(link=>
-     `<li><a class="link" href="${esc(link.url)}" target="_blank" rel="noopener noreferrer">${esc(link.title)} ↗</a></li>`).join('')}</ul></details>`:''}</section>`;
+     `<li><a class="link" href="${esc(link.url)}" target="_blank" rel="noopener noreferrer">${esc(link.title)} ↗</a></li>`).join('')}</ul></details>`:''}${earlier}</section>`;
    for(const button of webResults.querySelectorAll('[data-web-quote]')){
     button.addEventListener('click',()=>{
      const rate=result.tariffs[Number(button.dataset.webQuote)];
@@ -285,7 +305,7 @@ function enableLogisticsRateSearch(form){
      message.textContent='Публичный тариф подставлен для сценария. Уточни НДС и оплату перед расчётом.';
     });
    }
-  }catch(error){if(isCurrent())webResults.textContent=error.message}
+  }catch(error){if(button===paidButton)updateQuota();if(isCurrent())webResults.textContent=error.message}
   finally{button.disabled=false}
  }
  form.querySelector('[data-add-source]').addEventListener('click',()=>{

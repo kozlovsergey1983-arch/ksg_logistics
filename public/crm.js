@@ -76,22 +76,45 @@ function taskInstant(task) {
     return Date.parse(`${task.date}T${task.time || '00:00'}:00+03:00`);
 }
 
-function calendarGrid(start, end, tasks, base) {
+const calendarDayLabel = new Intl.DateTimeFormat('ru-RU', {
+    weekday: 'long', day: 'numeric', month: 'long', timeZone: 'UTC'
+});
+const calendarMonthLabel = new Intl.DateTimeFormat('ru-RU', {
+    month: 'long', year: 'numeric', timeZone: 'UTC'
+});
+
+function calendarEventClass(task) {
+    const type = taskType(task);
+    if (task.done) return 'calendar-done';
+    if (type === 'Встреча') return 'calendar-meeting';
+    return type.includes('звонок') || type === 'Звонок' ? 'calendar-call' : 'calendar-task';
+}
+
+function selectCalendarDay(day) {
+    calendarDate = day;
+    render();
+    document.querySelector(`[data-calendar-day="${day}"]`)?.focus({preventScroll: true});
+}
+
+function calendarGrid(start, end, tasksByDay, base) {
     if (calendarMode === 'day') return '';
-    const counter = new Map();
-    for (const task of tasks) {
-        if (!task.done) counter.set(task.date, (counter.get(task.date) || 0) + 1);
-    }
-    const week = ['Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб', 'Вс'];
-    const cells = week.map(day => `<span class="calendar-weekday">${day}</span>`);
-    for (let i = 0; i < (start.getUTCDay()+6)%7; i++) cells.push('<span></span>');
+    const weekdays = ['Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб', 'Вс'];
+    const cells = weekdays.map(day => `<span class="calendar-weekday">${day}</span>`);
+    const now = today();
+    for (let i = 0; i < (start.getUTCDay()+6)%7; i++) cells.push('<span class="calendar-spacer"></span>');
     for (const day = new Date(start); day <= end; day.setUTCDate(day.getUTCDate()+1)) {
         const key = day.toISOString().slice(0, 10);
-        const count = counter.get(key) || 0;
-        cells.push(`<button type="button" ${key === base ? 'class="active"' : ''} ${key === today() ? 'aria-current="date"' : ''}
-            aria-label="${key}${count ? ', задач: ' + count : ''}" onclick="calendarDate='${key}';calendarMode='day';render()">
-            ${day.getUTCDate()}${count ? ` <small>${count}</small>` : ''}</button>`);
+        const events = tasksByDay.get(key) || [];
+        cells.push(`<button type="button" class="calendar-cell${key === base ? ' active' : ''}"
+            aria-pressed="${key === base}" ${key === now ? 'aria-current="date"' : ''}
+            aria-label="${calendarDayLabel.format(day)}, задач: ${events.length}" data-calendar-day="${key}"
+            onclick="selectCalendarDay('${key}')">
+            <span class="calendar-number">${day.getUTCDate()}</span>
+            <span class="calendar-previews">${events.slice(0, 2).map(task => `<span class="calendar-event ${calendarEventClass(task)}"><b>${esc(task.time)}</b> ${esc(task.name)}</span>`).join('')}
+            ${events.length > 2 ? `<small>Ещё ${events.length - 2}</small>` : ''}</span>
+            <span class="calendar-mobile-count" aria-hidden="true">${events.length || ''}</span></button>`);
     }
+    while ((cells.length % 7) !== 0) cells.push('<span class="calendar-spacer"></span>');
     return `<div class="calendar-grid">${cells.join('')}</div>`;
 }
 
@@ -110,19 +133,41 @@ function calendarShell() {
     const key = date => date.toISOString().slice(0, 10);
     const tasks = db.calls.filter(c => c.date >= key(start) && c.date <= key(end))
         .sort((a, b) => (a.date + a.time).localeCompare(b.date + b.time));
-    return heading('Календарь', 'Звонки, встречи и задачи по московскому времени', addbtn('Новая задача', 'callForm()')) +
-        `<div class="actions"><button onclick="calendarMove(-1)">← Назад</button>
-        <button onclick="calendarDate='';render()">Сегодня</button><button onclick="calendarMove(1)">Вперёд →</button>
-        <input aria-label="Дата" type="date" value="${base}" onchange="calendarDate=this.value;render()">
-        <select aria-label="Период" onchange="calendarMode=this.value;render()">${options([['day', 'День'], ['week', 'Неделя'], ['month', 'Месяц']], calendarMode)}</select></div>
-        <section class="panel"><h2>${key(start)} – ${key(end)}</h2>
-        ${calendarGrid(start, end, tasks, base)}
-        ${tasks.map(c => `<div class="row"><div><strong>${esc(c.date + ' ' + c.time)} · ${esc(c.name)}</strong>
-        <p>${esc(c.topic)} ${c.partner && db.partners.some(p => p.id === c.partner) ? `<button onclick="partnerForm('${c.partner}')">${esc(db.partners.find(p => p.id === c.partner).name)}</button>` : ''}</p>
+    const tasksByDay = new Map();
+    for (const task of tasks) {
+        if (!tasksByDay.has(task.date)) tasksByDay.set(task.date, []);
+        tasksByDay.get(task.date).push(task);
+    }
+    const selectedDay = new Date(base + 'T12:00:00Z');
+    const agenda = (tasksByDay.get(base) || []).map(c => `<article class="calendar-agenda-item ${calendarEventClass(c)}">
+        <div class="calendar-agenda-title"><time>${esc(c.time || '')}</time><strong>${esc(c.name)}</strong></div>
+        ${c.topic ? `<p>${esc(c.topic)}</p>` : ''}
         ${c.done ? '<span class="badge">Выполнена</span>' : taskInstant(c) < Date.now() ? '<span class="badge amber">Просрочена</span>' : ''}
-        </div><div><button onclick="callForm('${c.id}')">Перенести / изменить</button>
-        <button onclick="finishCall('${c.id}')">${c.done ? 'Вернуть' : 'Готово'}</button></div></div>`).join('') || 'Нет задач на выбранный период'}
-        </section>`;
+        <div class="calendar-agenda-actions"><button onclick="callForm('${c.id}')">Изменить</button>
+        <button onclick="finishCall('${c.id}')">${c.done ? 'Вернуть' : 'Готово'}</button>
+        ${c.partner && db.partners.some(p => p.id === c.partner) ? `<button onclick="partnerForm('${c.partner}')">${esc(db.partners.find(p => p.id === c.partner).name)}</button>` : ''}</div>
+        </article>`).join('');
+    return `<div class="calendar-workspace">
+        ${heading('Календарь', 'Московское время', addbtn('Новая задача', 'callForm()'))}
+        <div class="calendar-toolbar">
+        <div class="calendar-period">
+        <button aria-label="Предыдущий период" onclick="calendarMove(-1)">‹</button>
+        <strong>${calendarMonthLabel.format(selectedDay).replace(/ г\.$/, '')}</strong>
+        <button aria-label="Следующий период" onclick="calendarMove(1)">›</button>
+        <button onclick="calendarDate='';render()">Сегодня</button>
+        </div>
+        <div class="calendar-modes" role="group" aria-label="Период">
+        ${[['month', 'Месяц'], ['week', 'Неделя'], ['day', 'День']].map(([mode, label]) =>
+            `<button aria-pressed="${calendarMode === mode}" onclick="calendarMode='${mode}';render()">${label}</button>`).join('')}
+        </div>
+        <input aria-label="Перейти к дате" type="date" value="${base}" onchange="calendarDate=this.value;render()">
+        </div>
+        <div class="calendar-layout${calendarMode === 'day' ? ' calendar-single' : ''}">
+        ${calendarGrid(start, end, tasksByDay, base)}
+        <section class="calendar-agenda"><h2>${calendarDayLabel.format(selectedDay)}</h2>
+        ${agenda || '<p class="calendar-empty">На этот день задач нет</p>'}</section>
+        </div></div>`;
+
 }
 
 const notifiedTasks = new Set();

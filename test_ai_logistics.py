@@ -1,6 +1,7 @@
 import json
 from tempfile import TemporaryDirectory
 import unittest
+from unittest.mock import patch
 
 from ai_logistics import today
 from server import create_app
@@ -32,6 +33,38 @@ class LogisticsTest(unittest.TestCase):
         response = self.mutate('/ai-logistics/analysis', dict(self.data, **changes))
         self.assertEqual(response.status_code, 201, response.json)
         return response.json
+
+    def test_paid_search_reuses_results_and_keeps_history(self):
+        self.app.config.update(APP_ENV='production', KSG_YANDEX_SEARCH_FOLDER='fixture',
+                               KSG_YANDEX_SEARCH_KEY='fixture')
+        url = '/ai-logistics/web-search'
+        self.assertEqual(self.client.get('/api' + url + '/quota').json['remaining'], 100)
+        with patch('ai_logistics.logistics_web.search', return_value=[]) as search, \
+                patch('ai_logistics.checked_tariffs', return_value=[]):
+            results = [self.mutate(url, dict(self.data, client=str(client))).json
+                       for client in (120000, 150000)]
+            self.assertEqual(search.call_count, 1)
+            self.assertEqual([result['remaining'] for result in results], [99, 99])
+            self.assertTrue(results[1]['cached'])
+            self.assertNotEqual(results[0]['carrierBudget'], results[1]['carrierBudget'])
+            with self.app.crm_db() as q:
+                q('UPDATE logistics_search_locks SET started=started-86400')
+                q('UPDATE logistics_search_history SET started=started-86400')
+            fresh = self.mutate(url, self.data).json
+            self.assertEqual(search.call_count, 2)
+            self.assertEqual(fresh['remaining'], 98)
+            self.assertEqual(len(fresh['history']), 1)
+            self.assertEqual(fresh['history'][0]['terms']['to'], 'Тула')
+
+    def test_menu_retains_order_and_supports_reset(self):
+        csrf = self.client.get('/api/session').json['csrf']
+        headers = {'X-CSRF-Token': csrf}
+        order = ['Календарь', 'Контрагенты']
+        self.assertEqual(self.client.put('/api/menu', json={'order': order}, headers=headers).status_code, 200)
+        self.assertEqual(self.client.get('/api/session').json['menuOrder'], order)
+        self.assertEqual(self.client.put('/api/menu', json={'order': order * 2}, headers=headers).status_code, 400)
+        self.assertEqual(self.client.put('/api/menu', json={'order': None}, headers=headers).status_code, 200)
+        self.assertIsNone(self.client.get('/api/session').json['menuOrder'])
 
     def test_tax_and_transfer(self):
         response = self.analysis()

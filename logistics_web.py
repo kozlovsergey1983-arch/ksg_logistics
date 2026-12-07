@@ -213,6 +213,14 @@ def provider_tariffs(data, read=fetch):
                         r'цены на грузоперевозки\s+' + route,
                         rf'фура [а-я]+ 20 тонн \({label_forus}\) от ([\d ]+) руб', 1, True))
 
+    if data['weight'] == '20.00':
+        east_body = {'тент': 'тент', 'изотерма': 'изотерма',
+                     'рефрижератор': 'рефрижератор', 'борт': 'борт'}[label]
+        sources.append((f'https://www.eastlines.ru/{slug}/fury-20-tonn/', 'EastLines',
+                        route + r' 20 тонн',
+                        rf'фура {east_body} с г/п 20 т\. характеристики автомобиля'
+                        r'[^₽]{0,350}?цена по маршруту ' + route + r' ([\d ]+) ₽', 1, False))
+
     def extract(source):
         url, name, table_pattern, row_pattern, column, minimum = source
         try:
@@ -224,7 +232,7 @@ def provider_tariffs(data, read=fetch):
         start = re.search(table_pattern, plain)
         if not start:
             return None
-        block = plain[start.end():start.end() + 550]
+        block = plain[start.end():start.end() + (5000 if name == 'EastLines' else 550)]
         if name == 'Форус':
             block = re.match(r'(?:\s*фура [а-я]+ 20 тонн \([а-я]+\) от [\d ]+ руб\.?){1,5}', block)
             block = block[0] if block else ''

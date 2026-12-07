@@ -34,6 +34,7 @@ ROOT = Path(__file__).parent
 COLLECTIONS = ('items', 'partners', 'deals', 'calls', 'notes', 'templates')
 SCHEMA = [
     'CREATE TABLE IF NOT EXISTS users (id TEXT PRIMARY KEY, login TEXT UNIQUE NOT NULL, name TEXT NOT NULL, password TEXT NOT NULL, role TEXT NOT NULL, active INTEGER NOT NULL DEFAULT 1, must_change INTEGER NOT NULL DEFAULT 1)',
+    'CREATE TABLE IF NOT EXISTS workspace_menus (user_id TEXT PRIMARY KEY REFERENCES users(id), data TEXT NOT NULL)',
     'CREATE TABLE IF NOT EXISTS deleted_users (user_id TEXT PRIMARY KEY REFERENCES users(id))',
     'CREATE TABLE IF NOT EXISTS sessions (token TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES users(id), expires BIGINT NOT NULL)',
     'CREATE TABLE IF NOT EXISTS workspace (id INTEGER PRIMARY KEY, revision INTEGER NOT NULL, data TEXT NOT NULL)',
@@ -228,12 +229,37 @@ def create_app(config=None):
         response.headers['Cache-Control'] = 'public, max-age=31536000, immutable'
         return response
 
+    @app.put('/api/menu')
+    def save_menu():
+        order = request.json.get('order')
+        allowed = ['Обзор', 'Грузы и перевозчики', 'Сделки', 'Контрагенты', 'Задачи и звонки',
+                   'Документы', 'Договоры', 'Проверка', 'Календарь', 'Шаблоны', 'Заметки', 'Мессенджер']
+        if g.user['role'] != 'member':
+            allowed.append('Пользователи')
+        if order is not None and (not isinstance(order, list) or len(order) > len(allowed)
+                or any(not isinstance(item, str) or item not in allowed for item in order)
+                or len(set(order)) != len(order)):
+            abort(400, 'Проверь список разделов меню')
+        with db() as q:
+            if order is None:
+                q('DELETE FROM workspace_menus WHERE user_id=?', (g.user['id'],))
+            else:
+                q("""INSERT INTO workspace_menus (user_id, data) VALUES (?, ?)
+                     ON CONFLICT(user_id) DO UPDATE SET data=excluded.data""",
+                  (g.user['id'], json.dumps(order)))
+        return jsonify(menuOrder=order)
+
     @app.get('/api/session')
     def who():
         if 'csrf' not in session:
             session['csrf'] = secrets.token_urlsafe(32)
         u = current_user()
+        menu = None
+        if u:
+            with db() as q:
+                menu = q('SELECT data FROM workspace_menus WHERE user_id=?', (u['id'],)).fetchone()
         return jsonify(user=public_user(u) if u else None, csrf=session['csrf'],
+                       menuOrder=json.loads(menu['data']) if menu else None,
                        aiLogistics=bool(u and app.config['AI_LOGISTICS_ENABLED'] and not session.get('mobile_member')),
                        aiWebSearch=bool(u and u['role'] in ('owner', 'admin') and app.config['APP_ENV'] == 'test'
                                         and app.config['AI_LOGISTICS_ENABLED'] and not session.get('mobile_member')),

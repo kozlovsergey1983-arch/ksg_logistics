@@ -43,11 +43,63 @@ dialog:has(.route-viewer){width:1100px;max-width:95vw}.route-map{width:100%;heig
 .chat-text, #diadocResult {white-space: pre-wrap; overflow-wrap: anywhere}
 #chatForm, #modal form + form {display: grid; gap: 10px; margin-block: 12px}
 .chat-photo {display: block; width: auto; max-width: min(100%, 320px); max-height: 240px; margin-block: 8px; object-fit: contain}
-.calendar-grid {display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 4px; margin-block: 12px}
-.calendar-grid button {padding-inline: 2px; min-width: 0}
-.calendar-grid .active {font-weight: bold; border-color: currentColor}
-.calendar-grid [aria-current=date] {text-decoration: underline}
-.calendar-weekday {text-align: center}
+.calendar-workspace {min-width: 0}
+.calendar-toolbar, .calendar-period, .calendar-modes {display: flex; align-items: center; flex-wrap: wrap; gap: 8px}
+.calendar-toolbar {margin-bottom: 16px}
+.calendar-period strong {min-width: 9em; text-align: center; text-transform: capitalize}
+.calendar-toolbar input {width: auto; max-width: 100%}
+.calendar-modes {gap: 0; border: 1px solid #d5dfe6; border-radius: 8px; overflow: hidden}
+.calendar-modes button {border: 0; border-radius: 0}
+.calendar-modes button[aria-pressed=true] {background: #087c6e; color: white}
+.calendar-layout {display: grid; grid-template-columns: minmax(0, 3fr) minmax(240px, 1fr); gap: 12px; align-items: start}
+.calendar-layout.calendar-single {grid-template-columns: minmax(0, 1fr)}
+.calendar-grid {display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 1px;
+    background: #dce5e9; border: 1px solid #dce5e9; border-radius: 10px; overflow: hidden}
+.calendar-grid .calendar-cell {display: flex; flex-direction: column; align-items: stretch; position: relative; gap: 4px;
+    min-width: 0; min-height: 100px; padding: 6px; border: 0; border-radius: 0; background: white; text-align: left}
+.calendar-grid .calendar-cell:hover {background: #f0faf7}
+.calendar-grid .calendar-cell.active {background: #e5f6f1; box-shadow: inset 0 0 0 2px #087c6e}
+.calendar-grid .calendar-cell:focus-visible {outline: 2px solid #087c6e; outline-offset: -3px}
+.calendar-number {align-self: flex-start; min-width: 23px; padding: 2px 3px; border-radius: 5px; text-align: center; font-weight: 650}
+.calendar-cell[aria-current=date] .calendar-number {background: #087c6e; color: white}
+.calendar-weekday {text-align: center; background: #f1f5f6; padding: 8px 2px; font-size: 12px; font-weight: 650}
+.calendar-spacer {background: #f4f6f8}
+.calendar-event {display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; border-radius: 5px; padding: 3px 4px; font-size: 11px}
+.calendar-event + .calendar-event {margin-top: 3px}
+.calendar-call {background: #d8f3ec}
+.calendar-meeting {background: #ffedc8}
+.calendar-task {background: #dcecfb}
+.calendar-done {background: #edf0f3}
+.calendar-mobile-count {display: none}
+.calendar-agenda {min-width: 0; background: white; border: 1px solid #dce5e9; border-radius: 10px; padding: 14px}
+.calendar-agenda h2 {text-transform: capitalize; margin: 0 0 12px}
+.calendar-agenda-item {padding: 10px; margin-bottom: 8px; border-radius: 8px; overflow-wrap: anywhere}
+.calendar-agenda-title, .calendar-agenda-actions {display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px}
+.calendar-agenda-title time {font-weight: 700}
+.calendar-agenda-actions {margin-top: 6px}
+.calendar-agenda-actions button {max-width: 100%; white-space: normal}
+.calendar-empty {margin: 0; color: #526579}
+.workspace-menu-editor ul {list-style: none; padding: 0}
+.workspace-menu-editor li {display: flex; justify-content: space-between; flex-wrap: wrap; align-items: center; gap: 6px; padding: 6px 0; border-bottom: 1px solid #e1e8ed}
+.workspace-menu-editor .calendar-agenda-actions {margin: 0}
+.ai-search-history {padding-block: 8px; border-bottom: 1px solid #dce5e9}
+@media (max-width: 1000px) {
+    .calendar-layout {grid-template-columns: minmax(0, 1fr)}
+}
+@media (max-width: 600px) {
+    .calendar-toolbar {display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px}
+    .calendar-period {display: grid; grid-template-columns: auto minmax(0, 1fr) auto auto}
+    .calendar-period button {padding-inline: 8px}
+    .calendar-period strong {min-width: 0; font-size: 13px}
+    .calendar-modes {display: grid; grid-template-columns: repeat(3, minmax(0, 1fr))}
+    .calendar-toolbar input {width: 100%}
+    .calendar-grid .calendar-cell {min-height: 46px; gap: 1px; align-items: center; padding: 2px}
+    .calendar-number {align-self: center}
+    .calendar-previews {display: none}
+    .calendar-mobile-count {display: block; font-size: 10px; font-weight: 700; color: #086c5f}
+    .calendar-workspace .heading {margin-bottom: 12px}
+    .calendar-workspace .heading .primary {min-height: 44px}
+}
 
 .chat-workspace {max-width: 760px; margin: 0 auto; color: #132e2c; background: #f3f6f5; border: 1px solid #e1e9e5; border-radius: 18px; overflow: hidden}
 .chat-workspace [hidden] {display: none !important}
