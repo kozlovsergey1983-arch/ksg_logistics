@@ -39,9 +39,15 @@ public final class MainActivity extends Activity {
     private WebView web;
     private ValueCallback<Uri[]> fileCallback;
     private String mobileScript;
+    private String pendingPartnerCall;
+    private boolean leftForDialer;
 
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
+        if (state != null) {
+            pendingPartnerCall = state.getString("pendingPartnerCall");
+            leftForDialer = state.getBoolean("leftForDialer");
+        }
         getWindow().setStatusBarColor(Color.rgb(20, 38, 55));
         getWindow().setNavigationBarColor(Color.rgb(20, 38, 55));
 
@@ -77,8 +83,9 @@ public final class MainActivity extends Activity {
             }
 
             @Override public void onPageFinished(WebView view, String url) {
-                if (mobileScript != null && isCrm(Uri.parse(url))) {
-                    view.evaluateJavascript(mobileScript, null);
+                if (isCrm(Uri.parse(url))) {
+                    view.evaluateJavascript((mobileScript == null ? "" : mobileScript) +
+                            "\nwindow.ksgNativePartnerCalls=true;window.resumeNativePartnerCall?.();", null);
                 }
             }
 
@@ -111,6 +118,27 @@ public final class MainActivity extends Activity {
             startActivity(new Intent(Intent.ACTION_VIEW, uri));
         } catch (ActivityNotFoundException error) {
             Toast.makeText(this, "Нет приложения для этой ссылки", Toast.LENGTH_SHORT).show();
+        }
+    }
+
+    private boolean dialPartner(String value) {
+        try {
+            JSONObject call = new JSONObject(value);
+            String number = call.getString("number");
+            String partnerId = call.getString("partnerId");
+            String userId = call.getString("userId");
+            if (!number.matches("\\+?[0-9]{3,15}") ||
+                    !partnerId.matches("[A-Za-z0-9_-]{1,100}") ||
+                    !userId.matches("[A-Za-z0-9_-]{1,100}")) return false;
+            JSONObject pending = new JSONObject();
+            pending.put("partnerId", partnerId);
+            pending.put("userId", userId);
+            startActivity(new Intent(Intent.ACTION_DIAL, Uri.fromParts("tel", number, null)));
+            pendingPartnerCall = pending.toString();
+            leftForDialer = false;
+            return true;
+        } catch (ActivityNotFoundException | JSONException | SecurityException error) {
+            return false;
         }
     }
 
@@ -148,6 +176,19 @@ public final class MainActivity extends Activity {
         @Override public boolean onJsPrompt(WebView view, String url, String message,
                         String defaultValue, JsPromptResult result) {
             if (!isCrm(Uri.parse(url))) return false;
+            if ("ksg-android:dial-partner".equals(message)) {
+                result.confirm(dialPartner(defaultValue) ? "ok" : "");
+                return true;
+            }
+            if ("ksg-android:take-partner-call".equals(message)) {
+                String pending = leftForDialer ? pendingPartnerCall : null;
+                if (pending != null) {
+                    pendingPartnerCall = null;
+                    leftForDialer = false;
+                }
+                result.confirm(pending == null ? "" : pending);
+                return true;
+            }
             if ("ksg-android:open-pdf".equals(message)) {
                 result.confirm("");
                 try {
@@ -211,6 +252,8 @@ public final class MainActivity extends Activity {
     @Override protected void onSaveInstanceState(Bundle state) {
         super.onSaveInstanceState(state);
         web.saveState(state);
+        state.putString("pendingPartnerCall", pendingPartnerCall);
+        state.putBoolean("leftForDialer", leftForDialer);
     }
 
     @Override protected void onPause() {
