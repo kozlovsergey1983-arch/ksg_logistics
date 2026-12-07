@@ -4,6 +4,10 @@ from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 import json
 import re
 import uuid
+from urllib.error import HTTPError
+from xml.etree.ElementTree import ParseError
+
+import logistics_web
 
 from flask import abort, g, jsonify, request, session
 
@@ -14,6 +18,7 @@ PAYMENT_MODES = ('prepaid', 'on_delivery', 'deferred')
 MONEY = Decimal('0.01')
 MSK = timezone(timedelta(hours=3))
 AI_SCHEMA = [
+    'CREATE TABLE IF NOT EXISTS logistics_web_trials (id INTEGER PRIMARY KEY, created TEXT NOT NULL)',
     """CREATE TABLE IF NOT EXISTS logistics_analyses (
         id TEXT PRIMARY KEY, actor TEXT NOT NULL REFERENCES users(id),
         created TEXT NOT NULL, payload TEXT NOT NULL, calculation TEXT NOT NULL,
@@ -265,6 +270,40 @@ def register_ai_logistics(app, db, audit):
         data = route_terms(request.json)
         with db() as q:
             return jsonify(market=market(q, data), crm=crm_offers(q, data))
+
+    @app.post('/api/ai-logistics/web-search')
+    def ai_web_search():
+        if app.config['APP_ENV'] != 'test' or g.user['role'] not in ('owner', 'admin'):
+            abort(403)
+        if request.json.get('confirmed') is not True:
+            abort(400, 'Подтверди запуск поиска')
+        data = route_terms(request.json)
+        route_matches = (lane(data) == '["москва", "екатеринбург"]'
+                         and data['body'] == 'Тент' and data['weight'] == '20.00')
+        folder = app.config['KSG_YANDEX_SEARCH_FOLDER']
+        key = app.config['KSG_YANDEX_SEARCH_KEY']
+        sample = app.config['KSG_YANDEX_SEARCH_SAMPLE']
+        replay = not (folder and key)
+        if replay and (not sample or not route_matches):
+            abort(503, 'Для поиска по этому маршруту нужен ключ Yandex Search API на тестовом сервере')
+        if not replay:
+            with db() as q:
+                if not q('INSERT INTO logistics_web_trials VALUES (1,?) ON CONFLICT DO NOTHING',
+                         (datetime.now(MSK).isoformat(),)).rowcount:
+                    abort(409, 'Один оплачиваемый запрос теста уже израсходован')
+        try:
+            if replay:
+                with open(sample, 'rb') as fixture:
+                    links = logistics_web.parse_results(fixture.read(logistics_web.LIMIT + 1))
+            else:
+                query = f"{data['from']} {data['to']} грузоперевозки {data['body']} {data['weight']} т цена за рейс"
+                links = logistics_web.search(query, folder, key)
+        except HTTPError as error:
+            abort(502, f'Yandex Search API вернул HTTP {error.code}. Автоповтора нет.')
+        except (OSError, ValueError, KeyError, ParseError):
+            abort(502, 'Не удалось прочитать ответ поиска. Автоповтора нет.')
+        tariffs = logistics_web.public_tariffs(links) if route_matches else []
+        return jsonify(links=links, tariffs=tariffs, replay=replay)
 
     @app.post('/api/ai-logistics/observations')
     def ai_add_observation():

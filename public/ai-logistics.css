@@ -41,3 +41,9 @@
 .cargo-calculation-tabs .tabs{margin:0}
 @media(max-width:1250px){.cargo-workbench{display:block}.cargo-rate-panel{margin-top:12px}}
 @media(max-width:480px){.cargo-rate-panel .ai-logistics .formgrid{grid-template-columns:minmax(0,1fr)}}
+.ai-web-tariffs{display:grid;gap:8px;margin-top:12px;padding:12px;background:#f4f8fa;border-radius:10px}
+.ai-web-tariffs h3,.ai-web-tariffs p{margin:0}
+.ai-web-tariffs>div{display:grid;gap:4px;padding-block:6px;border-bottom:1px solid #d5dfe6}
+.ai-web-tariffs meter{width:100%;height:12px;accent-color:#087267}
+.ai-web-tariffs ul{overflow-wrap:anywhere;padding-left:17px}
+.ai-web-tariffs button{justify-self:start}

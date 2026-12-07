@@ -80,9 +80,10 @@ function renderAiLogistics(app,item){
     </div>
     <div class="ai-carrier-rates">
      <div class="actions"><button type="button" data-find-rates>Подобрать ставку</button>
+      ${document.body.dataset.aiWebSearch==='enabled'?'<button type="button" data-yandex-rates>Найти тарифы в Яндексе</button>':''}
       <button type="button" data-add-source>Добавить ставку из источника</button></div>
      <p data-rate-message role="status">Укажи маршрут и параметры машины. Ставку перевозчика для поиска вводить не нужно.</p>
-     <div data-rate-options></div>
+     <div data-rate-options></div><div data-yandex-results></div>
     </div></fieldset>
     <label>Условия оплаты и комментарий<input name="payment" maxlength="500"></label>
     <div class="actions"><button type="submit" class="primary">Рассчитать и сохранить</button>
@@ -147,6 +148,7 @@ function enableLogisticsRateSearch(form){
  const message=form.querySelector('[data-rate-message]');
  const options=form.querySelector('[data-rate-options]');
  const carrier=form.elements.carrier;
+ const webResults=form.querySelector('[data-yandex-results]');
  let ticket=0,timer;
  const routeValues=()=>Object.fromEntries(fields.filter(key=>!form.elements[key].disabled)
   .map(key=>[key,form.elements[key].value.trim()]));
@@ -192,9 +194,46 @@ function enableLogisticsRateSearch(form){
   clearTimeout(timer);
   ticket++;
   options.replaceChildren();
+  webResults.replaceChildren();
   timer=setTimeout(find,380);
  });
  form.querySelector('[data-find-rates]').addEventListener('click',find);
+ const webButton=form.querySelector('[data-yandex-rates]');
+ webButton?.addEventListener('click',async ()=>{
+  if(!ready()){find();return}
+  const route=routeValues();
+  const original=JSON.stringify(route);
+  webButton.disabled=true;
+  webResults.textContent='Ищем опубликованные тарифы…';
+  try{
+   const result=await api('/ai-logistics/web-search','POST',{...route,confirmed:true});
+   if(!form.isConnected||original!==JSON.stringify(routeValues()))return;
+   const max=Math.max(1,...result.tariffs.map(row=>row.amount),
+    Number(form.elements.client.value)||0,Number(carrier.value)||0);
+   const comparison=(title,value)=>Number(value)>0?`<div><strong>${title} · ${logisticsMoney(value)}</strong>
+    <meter min="0" max="${max}" value="${Number(value)}" aria-label="${title}"></meter></div>`:'';
+   webResults.innerHTML=`<section class="ai-web-tariffs"><h3>Опубликованные тарифы</h3>
+    <p>${result.replay?'Поиск по сохранённой выдаче теста. ':''}Публичные цены перевозчиков. НДС и условия оплаты уточняй у источника.</p>
+    ${comparison('Ставка заказчика',form.elements.client.value)}${comparison('Ставка перевозчика',carrier.value)}
+    ${result.tariffs.map((row,index)=>`<div><a class="link" target="_blank" rel="noopener noreferrer" href="${esc(row.url)}">${esc(row.origin)} ↗</a>
+     <strong>${row.minimum?'от ':''}${logisticsMoney(row.amount)}</strong>
+     <small>${row.date?esc(row.date):'Дата тарифа не указана'}</small>
+     <meter min="0" max="${max}" value="${row.amount}" aria-label="${esc(row.origin)}"></meter>
+     <button type="button" data-web-quote="${index}">Посчитать по этой цене</button></div>`).join('')||
+     '<p>По найденным ссылкам нет цены, которую пилот может проверить автоматически.</p>'}
+    <details><summary>Страницы из выдачи</summary><ul>${result.links.map(link=>
+     `<li><a class="link" href="${esc(link.url)}" target="_blank" rel="noopener noreferrer">${esc(link.title)} ↗</a></li>`).join('')}</ul></details></section>`;
+   for(const button of webResults.querySelectorAll('[data-web-quote]')){
+    button.addEventListener('click',()=>{
+     const rate=result.tariffs[Number(button.dataset.webQuote)];
+     if(!confirm('Подставить публичный тариф как сценарий? Проверь НДС и условия оплаты.'))return;
+     carrier.value=rate.amount;
+     message.textContent='Публичный тариф подставлен для сценария. Уточни НДС и оплату перед расчётом.';
+    });
+   }
+  }catch(error){if(form.isConnected&&original===JSON.stringify(routeValues()))webResults.textContent=error.message}
+  finally{webButton.disabled=false}
+ });
  form.querySelector('[data-add-source]').addEventListener('click',()=>{
   if(!ready()){find();return}
   const route=routeValues();
