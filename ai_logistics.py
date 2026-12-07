@@ -18,7 +18,7 @@ PAYMENT_MODES = ('prepaid', 'on_delivery', 'deferred')
 MONEY = Decimal('0.01')
 MSK = timezone(timedelta(hours=3))
 AI_SCHEMA = [
-    'CREATE TABLE IF NOT EXISTS logistics_web_months (month TEXT PRIMARY KEY, requests INTEGER NOT NULL)',
+    'CREATE TABLE IF NOT EXISTS logistics_web_days (day TEXT PRIMARY KEY, requests INTEGER NOT NULL)',
     'CREATE TABLE IF NOT EXISTS logistics_web_trials (id INTEGER PRIMARY KEY, created TEXT NOT NULL)',
     """CREATE TABLE IF NOT EXISTS logistics_analyses (
         id TEXT PRIMARY KEY, actor TEXT NOT NULL REFERENCES users(id),
@@ -306,11 +306,11 @@ def register_ai_logistics(app, db, audit):
             abort(503, 'Для поиска по этому маршруту нужен ключ Yandex Search API на тестовом сервере')
         if production:
             with db() as q:
-                if not q("""INSERT INTO logistics_web_months (month, requests) VALUES (?, 1)
-                         ON CONFLICT (month) DO UPDATE SET requests=logistics_web_months.requests + 1
-                         WHERE logistics_web_months.requests < 4""",
-                         (datetime.now(MSK).strftime('%Y-%m'),)).rowcount:
-                    abort(429, 'Месячный лимит поиска в Яндексе исчерпан (4 запроса)')
+                if not q("""INSERT INTO logistics_web_days (day, requests) VALUES (?, 1)
+                         ON CONFLICT (day) DO UPDATE SET requests=logistics_web_days.requests + 1
+                         WHERE logistics_web_days.requests < 100""",
+                         (datetime.now(MSK).date().isoformat(),)).rowcount:
+                    abort(429, 'Суточный лимит поиска в Яндексе исчерпан (100 запросов по Москве)')
         elif not replay:
             with db() as q:
                 if not q("""INSERT INTO logistics_web_trials

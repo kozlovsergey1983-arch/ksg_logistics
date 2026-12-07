@@ -205,7 +205,7 @@ function enableLogisticsRateSearch(form){
  publicButton?.addEventListener('click',()=>ready()?runWebSearch(routeValues(),undefined,publicButton):find());
  paidButton?.addEventListener('click',()=>{
   if(!ready()){find();return}
-  if(confirm('Запустить платный запрос к Яндексу? Около 0,49 ₽ за запрос, до 4 запросов в месяц на всю CRM.'))
+  if(confirm('Запустить платный запрос к Яндексу? Около 0,49 ₽ за запрос, до 100 запросов в сутки по московскому времени на всю CRM.'))
    runWebSearch(routeValues(),undefined,paidButton);
  });
  webButton?.addEventListener('click',()=>{
