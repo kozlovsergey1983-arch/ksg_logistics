@@ -241,7 +241,7 @@ function enableLogisticsRateSearch(form){
    const comparison=(title,value)=>Number(value)>0?`<div><strong>${title} · ${logisticsMoney(value)}</strong>
     <meter min="0" max="${max}" value="${Number(value)}" aria-label="${title}"></meter></div>`:'';
    webResults.innerHTML=`<section class="ai-web-tariffs"><h3>Опубликованные тарифы</h3>
-    <p>${result.replay?'Поиск по сохранённой выдаче теста. ':''}Публичные цены перевозчиков. НДС и условия оплаты уточняй у источника.</p>
+    <p>${result.replay?'Поиск по сохранённой выдаче теста. ':''}Тарифы с проверенных страниц по этому маршруту. НДС и условия оплаты уточняй у источника.</p>
     ${comparison('Ставка заказчика',form.elements.client.value)}${comparison('Ставка перевозчика',carrier.value)}
     ${result.tariffs.map((row,index)=>`<div><a class="link" target="_blank" rel="noopener noreferrer" href="${esc(row.url)}">${esc(row.origin)} ↗</a>
      <strong>${row.minimum?'от ':''}${logisticsMoney(row.amount)}</strong>

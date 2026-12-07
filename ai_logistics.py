@@ -278,8 +278,7 @@ def register_ai_logistics(app, db, audit):
         if request.json.get('confirmed') is not True:
             abort(400, 'Подтверди запуск поиска')
         data = route_terms(request.json)
-        route_matches = (lane(data) == '["москва", "екатеринбург"]'
-                         and data['body'] == 'Тент' and data['weight'] == '20.00')
+        route_matches = logistics_web.matches_pilot_route(data)
         folder = app.config['KSG_YANDEX_SEARCH_FOLDER']
         key = app.config['KSG_YANDEX_SEARCH_KEY']
         if 'trialKey' in request.json:
@@ -294,9 +293,12 @@ def register_ai_logistics(app, db, audit):
             abort(503, 'Для поиска по этому маршруту нужен ключ Yandex Search API на тестовом сервере')
         if not replay:
             with db() as q:
-                if not q('INSERT INTO logistics_web_trials VALUES (1,?) ON CONFLICT DO NOTHING',
+                if not q("""INSERT INTO logistics_web_trials
+                         SELECT slot,? FROM (SELECT 1 AS slot UNION ALL SELECT 2) AS slots
+                         WHERE NOT EXISTS (SELECT 1 FROM logistics_web_trials WHERE id=slot)
+                         ORDER BY slot LIMIT 1 ON CONFLICT DO NOTHING""",
                          (datetime.now(MSK).isoformat(),)).rowcount:
-                    abort(409, 'Один оплачиваемый запрос теста уже израсходован')
+                    abort(409, 'Два оплачиваемых запроса теста уже израсходованы')
         try:
             if replay:
                 with open(sample, 'rb') as fixture:
@@ -308,7 +310,7 @@ def register_ai_logistics(app, db, audit):
             abort(502, f'Yandex Search API вернул HTTP {error.code}. Автоповтора нет.')
         except (OSError, ValueError, KeyError, ParseError):
             abort(502, 'Не удалось прочитать ответ поиска. Автоповтора нет.')
-        tariffs = logistics_web.public_tariffs(links) if route_matches else []
+        tariffs = logistics_web.public_tariffs() if route_matches else []
         return jsonify(links=links, tariffs=tariffs, replay=replay)
 
     @app.post('/api/ai-logistics/observations')

@@ -1,5 +1,6 @@
 """One-request Yandex Search pilot for public freight tariffs."""
 import base64
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 import html
 import json
@@ -17,6 +18,12 @@ SOURCES = {
     'https://foruslogistics.ru/napravleniya/fury-moskva-ekaterinburg/': (
         'Форус', r'Цены на грузоперевозки Москва\s*[–—-]\s*Екатеринбург\s+Фура тентованная 20 тонн \(Тент\) от ([\d ]+) руб',
         True, False),
+    'https://stcargo.ru/avtoperevozki-moskva-ekaterinburg': (
+        'Сервис Транс-Карго', r'5 тонн 10 тонн 20 тонн Тент [\d ]+ [PР₽] [\d ]+ [PР₽] ([\d ]+) [PР₽]',
+        False, False),
+    'https://www.eastlines.ru/moskva-ekaterinburg/fury-20-tonn/': (
+        'EastLines', r'из Москвы в Москву Тент, 20 тонн ([\d ]+) ₽',
+        False, False),
 }
 
 
@@ -66,25 +73,30 @@ def search(query, folder, key):
     return parse_results(base64.b64decode(json.loads(fetch(request))['rawData'], validate=True))
 
 
-def public_tariffs(results, read=fetch):
-    tariffs = []
-    for row in results:
-        url = row['url']
-        if url not in SOURCES:
-            continue
-        name, pattern, minimum, dated = SOURCES[url]
+def matches_pilot_route(data):
+    def city(value):
+        return re.sub(r'(?:^г[. ]+|[, ]+(?:россия|рф)$)', '', value.strip().casefold()).strip()
+    return (city(data['from']) == 'москва' and city(data['to']) == 'екатеринбург'
+            and data['body'] == 'Тент' and data['weight'] == '20.00')
+
+
+def public_tariffs(read=fetch):
+    def extract(entry):
+        url, (name, pattern, minimum, dated) = entry
         try:
             raw = read(Request(url, headers={'User-Agent': 'KSG-CRM-Pilot/1.0'})).decode('utf-8')
             raw = re.sub(r'<(script|style)\b[^>]*>.*?</\1>', ' ', raw, flags=re.I | re.S)
             plain = ' '.join(html.unescape(re.sub(r'<[^>]+>', ' ', raw)).split())
             match = re.search(pattern, plain, re.I)
             if not match:
-                continue
+                return None
             amount = int(match[1].replace(' ', ''))
             if not 0 < amount <= 1000000000:
-                continue
+                return None
             observed = datetime.strptime(match[2], '%d.%m.%Y').date().isoformat() if dated else None
         except (OSError, ValueError):
-            continue
-        tariffs.append({'url': url, 'origin': name, 'amount': amount, 'minimum': minimum, 'date': observed})
-    return sorted(tariffs, key=lambda row: row['amount'])
+            return None
+        return {'url': url, 'origin': name, 'amount': amount, 'minimum': minimum, 'date': observed}
+
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        return sorted(filter(None, pool.map(extract, SOURCES.items())), key=lambda row: row['amount'])
