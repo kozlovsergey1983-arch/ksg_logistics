@@ -199,14 +199,42 @@ function enableLogisticsRateSearch(form){
  });
  form.querySelector('[data-find-rates]').addEventListener('click',find);
  const webButton=form.querySelector('[data-yandex-rates]');
- webButton?.addEventListener('click',async ()=>{
+ webButton?.addEventListener('click',()=>{
   if(!ready()){find();return}
   const route=routeValues();
+  show(`<h2>Поиск тарифов в Яндексе</h2>
+   <form data-yandex-test autocomplete="off">
+    <label>API-ключ для одного запроса<input name="trialKey" type="password" maxlength="300" required autocomplete="off" spellcheck="false"></label>
+    <p>Один запрос стоит около 0,49 ₽ по обсуждённому тарифу. Ключ используется только для этого запроса.</p>
+    <div class="actions"><button type="submit" class="primary">Запустить тест</button>
+     <button type="button" data-replay>Посмотреть сохранённую выдачу</button>
+     <button type="button" data-cancel-search>Отмена</button></div>
+   </form>`);
+  const editor=$('#modal [data-yandex-test]');
+  editor.addEventListener('submit',event=>{
+   event.preventDefault();
+   if(!window.isSecureContext){editor.reset();toast('Для ввода ключа открой тестовую CRM по HTTPS');return}
+   const key=editor.elements.trialKey.value.trim();
+   editor.reset();
+   closeModal();
+   runWebSearch(route,key);
+  });
+  editor.querySelector('[data-replay]').addEventListener('click',()=>{
+   editor.reset();
+   closeModal();
+   runWebSearch(route);
+  });
+  editor.querySelector('[data-cancel-search]').addEventListener('click',()=>{
+   editor.reset();
+   closeModal();
+  });
+ });
+ async function runWebSearch(route,key){
   const original=JSON.stringify(route);
   webButton.disabled=true;
   webResults.textContent='Ищем опубликованные тарифы…';
   try{
-   const result=await api('/ai-logistics/web-search','POST',{...route,confirmed:true});
+   const result=await api('/ai-logistics/web-search','POST',{...route,confirmed:true,...(key?{trialKey:key}:{replay:true})});
    if(!form.isConnected||original!==JSON.stringify(routeValues()))return;
    const max=Math.max(1,...result.tariffs.map(row=>row.amount),
     Number(form.elements.client.value)||0,Number(carrier.value)||0);
@@ -233,7 +261,7 @@ function enableLogisticsRateSearch(form){
    }
   }catch(error){if(form.isConnected&&original===JSON.stringify(routeValues()))webResults.textContent=error.message}
   finally{webButton.disabled=false}
- });
+ }
  form.querySelector('[data-add-source]').addEventListener('click',()=>{
   if(!ready()){find();return}
   const route=routeValues();

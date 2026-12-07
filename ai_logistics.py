@@ -282,8 +282,14 @@ def register_ai_logistics(app, db, audit):
                          and data['body'] == 'Тент' and data['weight'] == '20.00')
         folder = app.config['KSG_YANDEX_SEARCH_FOLDER']
         key = app.config['KSG_YANDEX_SEARCH_KEY']
+        if 'trialKey' in request.json:
+            key = request.json['trialKey']
+            if not isinstance(key, str) or not re.fullmatch(r'[A-Za-z0-9_-]{20,300}', key):
+                abort(400, 'Вставь секретную часть API-ключа без пробелов')
+            if not folder:
+                abort(503, 'На тестовом сервере не указан каталог Яндекса')
         sample = app.config['KSG_YANDEX_SEARCH_SAMPLE']
-        replay = not (folder and key)
+        replay = request.json.get('replay') is True or not (folder and key)
         if replay and (not sample or not route_matches):
             abort(503, 'Для поиска по этому маршруту нужен ключ Yandex Search API на тестовом сервере')
         if not replay:
