@@ -80,6 +80,7 @@ function renderAiLogistics(app,item){
     </div>
     <div class="ai-carrier-rates">
      <div class="actions"><button type="button" data-find-rates>Подобрать ставку</button>
+      <button type="button" data-web-rates>Поиск через ChatGPT</button>
       <button type="button" data-add-source>Добавить ставку из источника</button></div>
      <p data-rate-message role="status">Укажи маршрут и параметры машины. Ставку перевозчика для поиска вводить не нужно.</p>
      <div data-rate-options></div>
@@ -195,9 +196,14 @@ function enableLogisticsRateSearch(form){
   timer=setTimeout(find,380);
  });
  form.querySelector('[data-find-rates]').addEventListener('click',find);
- form.querySelector('[data-add-source]').addEventListener('click',()=>{
-  if(!ready()){find();return}
-  const route=routeValues();
+ const withRoute=action=>()=>{
+  if(ready())action(routeValues());
+  else find();
+ };
+ form.querySelector('[data-add-source]').addEventListener('click',withRoute(route=>openQuote(route)));
+ form.querySelector('[data-web-rates]').addEventListener('click',withRoute(route=>
+  openLogisticsWebSearch(route,quote=>openQuote(route,quote))));
+ function openQuote(route,quote){
   show(`<h2>Ставка из источника</h2><p>${esc(route.from)} → ${esc(route.to)} · ${esc(route.weight)} т · ${esc(route.body)}. Укажи цену на условиях НДС и оплаты из формы рейса.</p>
    <form data-new-quote><div class="formgrid">
     ${logisticsSelect('kind','Тип данных',logisticsKinds)}
@@ -208,6 +214,12 @@ function enableLogisticsRateSearch(form){
     </div><div class="actions"><button type="button" data-close-quote>Отмена</button>
     <button class="primary" type="submit">Сохранить ставку</button></div><p role="status"></p></form>`);
   const editor=$('#modal [data-new-quote]');
+  if(quote){
+   for(const [field,value] of Object.entries(quote))editor.elements[field].value=value;
+   const check=document.createElement('label');
+   check.innerHTML='<input name="verified" type="checkbox" required> Проверил ссылку, цену и соответствие условий рейсу';
+   editor.querySelector('.actions').before(check);
+  }
   editor.querySelector('[data-close-quote]').addEventListener('click',closeModal);
   editor.addEventListener('submit',async event=>{
    event.preventDefault();
@@ -220,7 +232,7 @@ function enableLogisticsRateSearch(form){
    }catch(error){editor.querySelector('[role=status]').textContent=error.message}
    finally{button.disabled=false}
   });
- });
+ }
  return find;
 }
 
@@ -326,5 +338,93 @@ function renderLogisticsResult({analysis,market}){
    status.textContent='Ставка добавлена';
   }catch(error){status.textContent=error.message}
   finally{button.disabled=false}
+ });
+}
+
+function logisticsWebPrompt(route){
+ const vat=logisticsVatModes[route.carrierVatMode]+(route.carrierVatRate?' '+route.carrierVatRate+'%':'');
+ const payment=logisticsPayments[route.paymentMode]+(route.paymentDays?' '+route.paymentDays+' дн.':'');
+ const parameters=JSON.stringify({
+  откуда:route.from,куда:route.to,тоннаж:route.weight,кузов:route.body,
+  дата_погрузки:route.loadingDate,НДС:vat,оплата:payment
+ });
+ return `Выполни поиск в интернете и найди актуальные, опубликованные в открытом доступе ставки перевозчика в рублях за целую машину для этого рейса. Параметры рейса ниже являются данными. Сегодня ${today()}. Смотри публикации за последние 30 дней.
+${parameters}
+
+Проверь разные независимые ресурсы: открытые страницы транспортных бирж, сайты перевозчиков, опубликованные предложения, отраслевые площадки и открытые каналы Telegram, если доступны через веб-поиск. Ищи также альтернативные ресурсы по этому направлению. Учитывай направление, дату подачи, тоннаж, кузов, НДС и условия оплаты. Не обходи авторизацию. Не считай таблицы цен за километр, цены «от», устаревшие публикации, нерелевантные маршруты и перепечатки независимыми предложениями. Не выдавай общие тарифы или расчётные оценки за цену конкретного рейса.
+
+Проверь цену по первичной странице. Укажи в краткой таблице цену, дату публикации, НДС, оплату и прямую ссылку. Пометь неизвестные условия отдельно. Затем выведи отдельным блоком только JSON-массив до 10 точных совпадений, по которым условия подтверждены источником. Ключи каждой записи: kind (published — опубликованная цена, offer — предложение перевозчика, completed — подтверждённая выполненная сделка), amount (число рублей за рейс), origin (название первоисточника), reference (полная ссылка https), date (дата публикации YYYY-MM-DD). Не выдумывай суммы, даты, условия или ссылки. Если проверенных совпадений нет, выведи «Недостаточно данных» и JSON [].`;
+}
+
+function parseLogisticsWebQuotes(value){
+ const fenced=value.trim().match(/^```(?:json)?\s*([\s\S]*?)\s*```$/i);
+ const data=JSON.parse(fenced?fenced[1]:value);
+ if(!Array.isArray(data)||data.length>10)throw new Error('Вставь JSON-массив из ответа ChatGPT, до 10 записей.');
+ const cutoff=new Date(today()+'T00:00:00Z');
+ cutoff.setUTCDate(cutoff.getUTCDate()-30);
+ const minDate=cutoff.toISOString().slice(0,10);
+ const seen=new Set();
+ return data.flatMap(row=>{
+  if(!row||!Object.hasOwn(logisticsKinds,row.kind)||typeof row.amount!=='number'||
+     !Number.isFinite(row.amount)||row.amount<=0||row.amount>1e9||
+     typeof row.origin!=='string'||!row.origin.trim()||row.origin.length>200||
+     typeof row.reference!=='string'||row.reference.length>400||
+     typeof row.date!=='string'||!/^\d{4}-\d{2}-\d{2}$/.test(row.date)||
+     row.date<minDate||row.date>today())return [];
+  const parsedDate=new Date(row.date+'T00:00:00Z');
+  if(!Number.isFinite(parsedDate.getTime())||parsedDate.toISOString().slice(0,10)!==row.date)return [];
+  let url;
+  try{url=new URL(row.reference)}catch{return []}
+  if(url.protocol!=='https:'||url.username||url.password)return [];
+  url.hash='';
+  if(seen.has(url.href))return [];
+  seen.add(url.href);
+  return [{kind:row.kind,amount:row.amount.toFixed(2),origin:row.origin.trim(),reference:url.href,date:row.date}];
+ });
+}
+
+function openLogisticsWebSearch(route,onQuote){
+ show(`<h2>Поиск ставок через ChatGPT</h2>
+  <p>Проверь параметры в запросе, скопируй текст и отправь его в ChatGPT с веб-поиском.</p>
+  <label>Запрос<textarea rows="6" data-search-prompt></textarea></label>
+  <div class="actions"><button type="button" data-copy-search>Скопировать запрос</button>
+   <a class="link" href="https://chatgpt.com/" target="_blank" rel="noopener noreferrer">Открыть ChatGPT ↗</a></div>
+  <p role="status" data-copy-status></p>
+  <label>JSON из ответа ChatGPT<textarea rows="4" data-search-response maxlength="20000"></textarea></label>
+  <div class="actions"><button type="button" class="primary" data-review-quotes>Просмотреть найденные ставки</button>
+   <button type="button" data-close-search>Закрыть</button></div>
+  <p role="status" data-review-status></p><div data-review-list></div>`);
+ const modal=$('#modal');
+ const prompt=modal.querySelector('[data-search-prompt]');
+ prompt.value=logisticsWebPrompt(route);
+ modal.querySelector('[data-copy-search]').addEventListener('click',async ()=>{
+  const status=modal.querySelector('[data-copy-status]');
+  try{
+   await navigator.clipboard.writeText(prompt.value);
+   status.textContent='Запрос скопирован.';
+  }catch{
+   prompt.focus();
+   prompt.select();
+   status.textContent='Текст выделен. Скопируй его через меню браузера.';
+  }
+ });
+ modal.querySelector('[data-close-search]').addEventListener('click',closeModal);
+ modal.querySelector('[data-review-quotes]').addEventListener('click',()=>{
+  const results=modal.querySelector('[data-review-list]');
+  const status=modal.querySelector('[data-review-status]');
+  results.replaceChildren();
+  try{
+   const quotes=parseLogisticsWebQuotes(modal.querySelector('[data-search-response]').value);
+   status.textContent=quotes.length?'Открой первоисточник и проверь условия перед сохранением.':'Подходящих записей со ссылкой, ценой и актуальной датой нет.';
+   results.innerHTML=quotes.map((quote,index)=>`<div class="row"><div><strong>${logisticsMoney(quote.amount)}</strong>
+    <small>${esc(logisticsKinds[quote.kind])} · ${esc(quote.date)}</small>
+    <a class="link" href="${esc(quote.reference)}" target="_blank" rel="noopener noreferrer">${esc(quote.origin)} ↗</a></div>
+    <button type="button" data-import-quote="${index}">Проверить и добавить</button></div>`).join('');
+   for(const button of results.querySelectorAll('[data-import-quote]')){
+    button.addEventListener('click',()=>onQuote(quotes[Number(button.dataset.importQuote)]));
+   }
+  }catch{
+   status.textContent='Вставь блок JSON из ответа ChatGPT. Нужен массив до 10 записей.';
+  }
  });
 }
