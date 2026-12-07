@@ -1,0 +1,22 @@
+.ai-logistics{display:grid;grid-template-columns:minmax(0,1.05fr) minmax(0,1fr);gap:16px;align-items:start}
+.ai-logistics>.panel:last-child{grid-column:1/-1}
+.ai-logistics h2{margin-top:0}
+.ai-logistics fieldset{margin:14px 0;padding:12px;border:1px solid #d5dfe6;border-radius:10px;min-width:0}
+.ai-logistics legend{padding:0 6px;font-weight:650}
+.ai-logistics [hidden]{display:none}
+.ai-logistics .actions{margin-top:12px;flex-wrap:wrap}
+.ai-logistics #logisticsResult{min-width:0}
+.ai-logistics .sectionhead{align-items:flex-start;gap:14px;flex-wrap:wrap}
+.ai-profit{background:#e5f4ed;color:#085949;padding:11px 14px;border-radius:10px}
+.ai-profit small,.ai-profit strong{display:block}
+.ai-profit strong{font-size:clamp(20px,3vw,28px)}
+.ai-profit.ai-negative{color:#912821;background:#fff0ee}
+.ai-breakdown{margin:12px 0}
+.ai-breakdown>div{display:flex;justify-content:space-between;gap:12px;padding:8px 0;border-bottom:1px solid #e5ebef}
+.ai-breakdown dd{margin:0;text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
+.ai-market{display:grid;gap:8px;margin:12px 0}
+.ai-market-group{padding:12px;border:1px solid #d5dfe6;border-radius:10px;overflow-wrap:anywhere}
+.ai-market-group h3,.ai-market-group p{margin:0 0 6px}
+.ai-rate-entry summary,.ai-market-group summary{cursor:pointer;color:#087267}
+.ai-observation{margin-top:12px}
+@media(max-width:1100px){.ai-logistics{grid-template-columns:minmax(0,1fr)}}

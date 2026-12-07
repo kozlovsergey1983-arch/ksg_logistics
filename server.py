@@ -14,6 +14,7 @@ import urllib.error
 from contextlib import contextmanager
 from pathlib import Path
 
+from ai_logistics import AI_SCHEMA, register_ai_logistics
 from crm_diadoc import DIADOC_SCHEMA, environment_settings, register_diadoc
 from crm_contracts import CONTRACT_SCHEMA, register_contracts
 from crm_chat import CHAT_SCHEMA, register_chat
@@ -51,6 +52,7 @@ def create_app(config=None):
     app.config['CONTRACT_COMPANY'] = json.loads(os.getenv('CONTRACT_COMPANY_JSON', '{}'))
     app.config['DIADOC'] = environment_settings()
     app.config['FCM_PROJECT_ID'] = os.getenv('FCM_PROJECT_ID', '')
+    app.config['AI_LOGISTICS_ENABLED'] = os.getenv('AI_LOGISTICS_ENABLED') == '1'
     if config:
         app.config.update(config)
     if not app.config['SECRET_KEY'] or len(app.config['SECRET_KEY']) < 32:
@@ -117,7 +119,7 @@ def create_app(config=None):
         with db() as q:
             if app.config['DATABASE_URL']:
                 q('SELECT pg_advisory_xact_lock(724199)')
-            for sql in SCHEMA:
+            for sql in SCHEMA + (AI_SCHEMA if app.config['AI_LOGISTICS_ENABLED'] else []):
                 q(sql)
             if not q('SELECT id FROM users LIMIT 1').fetchone():
                 password = app.config['ADMIN_PASSWORD']
@@ -216,7 +218,7 @@ def create_app(config=None):
 
     @app.get('/<filename>')
     def assets(filename):
-        if filename not in ('app.js', 'style.css', 'auth.js', 'documents.js', 'routes.js', 'crm.js', 'contracts.js'):
+        if filename not in ('app.js', 'style.css', 'auth.js', 'documents.js', 'routes.js', 'crm.js', 'contracts.js', 'ai-logistics.js', 'ai-logistics.css'):
             abort(404)
         response = send_from_directory(ROOT / 'public', filename)
         # Кэшируем статические файлы на 1 год для ускорения повторных загрузок
@@ -228,7 +230,8 @@ def create_app(config=None):
         if 'csrf' not in session:
             session['csrf'] = secrets.token_urlsafe(32)
         u = current_user()
-        return jsonify(user=public_user(u) if u else None, csrf=session['csrf'])
+        return jsonify(user=public_user(u) if u else None, csrf=session['csrf'],
+                       aiLogistics=bool(u and app.config['AI_LOGISTICS_ENABLED'] and not session.get('mobile_member')))
 
     @app.post('/api/login')
     def login():
@@ -639,6 +642,7 @@ def create_app(config=None):
         return jsonify(**result, revision=revision)
 
     register_chat(app, db)
+    register_ai_logistics(app, db, audit)
     register_push(app, db)
     register_contracts(app, db, admin, audit)
     register_diadoc(app, db, admin, audit)

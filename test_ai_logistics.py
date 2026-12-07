@@ -1,0 +1,79 @@
+from tempfile import TemporaryDirectory
+import unittest
+
+from ai_logistics import today
+from server import create_app
+
+
+class LogisticsTest(unittest.TestCase):
+    def setUp(self):
+        folder = TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.app = create_app(dict(
+            APP_ENV='test', SQLITE_PATH=folder.name + '/test.sqlite',
+            DATABASE_URL=None, TESTING=True, AI_LOGISTICS_ENABLED=True,
+            SECRET_KEY='isolated-tests-only-' * 3, ADMIN_PASSWORD='temporary-test-password',
+        ))
+        self.client = self.app.test_client()
+        self.mutate('/login', {'login': 'admin', 'password': 'temporary-test-password'})
+        self.mutate('/password', {'old': 'temporary-test-password', 'password': 'permanent-test-password'})
+        self.mutate('/login', {'login': 'admin', 'password': 'permanent-test-password'})
+        self.data = dict(weight='20', body='Тент', loadingDate=today().isoformat(),
+                         client='120000', carrier='100000', extras='3000',
+                         clientVatMode='none', carrierVatMode='none', paymentMode='on_delivery')
+        self.data.update({'from': 'Москва', 'to': 'Тула'})
+
+    def mutate(self, path, data):
+        csrf = self.client.get('/api/session').json['csrf']
+        return self.client.post('/api' + path, json=data, headers={'X-CSRF-Token': csrf})
+
+    def analysis(self, **changes):
+        response = self.mutate('/ai-logistics/analysis', dict(self.data, **changes))
+        self.assertEqual(response.status_code, 201, response.json)
+        return response.json
+
+    def test_tax_and_transfer(self):
+        response = self.analysis()
+        analysis = response['analysis']
+        self.assertEqual(analysis['result']['tax20'], '3400.00')
+        self.assertEqual(analysis['result']['tax'], '3600.00')
+        self.assertEqual(analysis['result']['profit'], '13400.00')
+        self.assertEqual(response['market']['offer']['rangeMinor'], [])
+        endpoint = f'/ai-logistics/analysis/{analysis["id"]}/deal'
+        self.assertEqual(self.mutate(endpoint, {}).status_code, 400)
+        self.assertEqual(self.client.get('/api/state').json['data']['deals'], [])
+        first = self.mutate(endpoint, {'confirmed': True})
+        self.assertEqual(first.status_code, 201, first.json)
+        self.assertEqual(first.json, self.mutate(endpoint, {'confirmed': True}).json)
+        self.assertEqual(len(self.client.get('/api/state').json['data']['deals']), 1)
+        self.assertEqual(self.client.get('/api/ai-logistics/history').json['history'][0]['dealId'],
+                         first.json['dealId'])
+
+    def test_vat_and_insufficient_data(self):
+        response = self.analysis(clientVatMode='included', clientVatRate='20',
+                                 carrier='60000', carrierVatMode='excluded', carrierVatRate='20')
+        result = response['analysis']['result']
+        self.assertEqual(result['revenue'], '100000.00')
+        self.assertEqual(result['carrierCost'], '72000.00')
+        self.assertEqual(result['tax'], '5000.00')
+        self.assertEqual(result['profit'], '20000.00')
+        path = f'/ai-logistics/analysis/{response["analysis"]["id"]}/observations'
+        row = dict(kind='offer', origin='Источник А', reference='1', amount='80000', date=today().isoformat())
+        first = self.mutate(path, row)
+        self.assertEqual(first.status_code, 201, first.json)
+        self.assertFalse(first.json['market']['offer']['rangeMinor'])
+        self.assertEqual(self.mutate(path, row).status_code, 409)
+        self.mutate(path, dict(row, origin='Источник Б', reference='2', amount='90000'))
+        third = self.mutate(path, dict(row, origin='Источник Б', reference='3', amount='110000'))
+        self.assertEqual(third.json['market']['offer']['sources'], 2)
+        self.assertEqual(third.json['market']['offer']['rangeMinor'], [8000000, 11000000])
+        self.assertEqual(third.json['market']['completed']['count'], 0)
+        self.assertEqual(self.analysis(carrierVatMode='none')['market']['offer']['count'], 0)
+
+    def test_feature_flag_and_authentication(self):
+        anonymous = self.app.test_client()
+        self.assertEqual(anonymous.get('/api/ai-logistics/history').status_code, 401)
+        self.assertTrue(self.client.get('/api/session').json['aiLogistics'])
+        self.app.config['AI_LOGISTICS_ENABLED'] = False
+        self.assertFalse(self.client.get('/api/session').json['aiLogistics'])
+        self.assertEqual(self.client.get('/api/ai-logistics/history').status_code, 404)
