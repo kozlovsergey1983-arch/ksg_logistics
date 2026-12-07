@@ -169,15 +169,15 @@ function partnerRows(q=''){
   if(partnerWorkFilter==='mine'&&p.workById!==currentUser.id)return false;
   return true;
  });
- $('#partners').innerHTML=rows.map(p=>`<div class="card"><span class="badge gray">${esc(partnerRole(p))}</span><h3>${esc(p.name)}</h3>${partnerWorkInfo(p)}${partnerDeletionInfo(p)}${p.registryStatus?`<small>${registryCheckBadge(p)}</small>`:''}<p>ИНН: ${esc(p.inn)||'не указан'}<br>${esc(p.contact)} · ${esc(p.phone)}</p><span class="badge amber">${(p.docs||[]).length} / ${docs.length} пунктов</span>${verificationSummary(p)||'<p>Результат проверки не записан</p>'}<div class="actions"><button onclick="partnerForm('${p.id}')">Карточка и история →</button>${partnerWorkControls(p)}</div>${partnerDeletionButtons(p)}</div>`).join('')||'<div class="empty">Нет контрагентов по выбранному фильтру</div>';
+ $('#partners').innerHTML=rows.map(p=>`<div class="card"><span class="badge gray">${esc(partnerRole(p))}</span><h3>${esc(p.name)}</h3>${partnerWorkInfo(p)}${partnerDeletionInfo(p)}${p.registryStatus?`<small>${registryCheckBadge(p)}</small>`:''}<p>ИНН: ${esc(p.inn)||'не указан'}<br>${esc(p.contact)} · ${esc(p.phone)}</p><span class="badge amber">${(p.docs||[]).length} / ${docs.length} пунктов</span>${verificationSummary(p)||'<p>Результат проверки не записан</p>'}<div class="actions"><button onclick="partnerForm('${p.id}')">Карточка и история →</button>${partnerCallButton(p)}${partnerWorkControls(p)}</div>${partnerDeletionButtons(p)}</div>`).join('')||'<div class="empty">Нет контрагентов по выбранному фильтру</div>';
 }
 function partnerRegistrationLabel(inn,ogrn){
  if(/^\d{12}$/.test(inn)||(!/^\d{10}$/.test(inn)&&/^\d{15}$/.test(ogrn)))return 'ОГРНИП';
  if(/^\d{10}$/.test(inn)||/^\d{13}$/.test(ogrn))return 'ОГРН';
  return 'ОГРН / ОГРНИП';
 }
-function partnerForm(id, fromContract=false){let p=db.partners.find(p=>p.id===id)||{};form('Карточка контрагента',field('name','Название',p.name)+select('role','Тип контрагента',['Грузоотправитель','Перевозчик','Оба'],partnerRole(p))+`<div>${field('inn','ИНН',p.inn)}<div class="actions"><button type="button" data-partner-lookup>Дополнить по ИНН</button>${fromContract?'':'<button type="button" class="primary" data-open-verification>Проверить по ИНН</button>'}</div><div class="help" role="status" data-partner-lookup-status></div><div data-partner-lookup-results></div><small data-registry-status>${registryCheckBadge(p)}</small>${verificationSummary(p)}<input type="hidden" name="registryStatus" value="${esc(p.registryStatus||'')}"><input type="hidden" name="registryCheckedAt" value="${esc(p.registryCheckedAt||'')}"></div>`+field('contact','Контактное лицо',p.contact)+field('phone','Основной телефон',p.phone,'tel')+field('kpp','КПП',p.kpp)+`<label><span data-partner-registration-label>ОГРН / ОГРНИП</span><input name="ogrn" inputmode="numeric" value="${esc(p.ogrn||'')}"></label>`+field('address','Юридический адрес',p.address)+field('warehouseAddress','Адрес склада',p.warehouseAddress)+field('bank','Банк',p.bank)+`<div>${field('bik','БИК',p.bik)}<button type="button" data-bank-lookup>Найти банк по БИК</button><div class="help" role="status" data-bank-lookup-status></div></div>`+field('account','Расчётный счёт',p.account)+field('correspondentAccount','Корреспондентский счёт',p.correspondentAccount)+extraContactFields(p)+field('email','Почта',p.email,'email')+field('city','Город / район',p.city)+field('industry','Отрасль',p.industry)+field('website','Сайт',p.website)+field('checked','Дата проверки',p.checked,'date')+field('result','Результат проверки',p.result)+field('verificationSource','Источник проверки',p.verificationSource)+
- (p.verificationBy?`<small>Проверил: ${esc(p.verificationBy)}</small>`:'')+`<div style="grid-column:1/-1"><h3>Чек-лист документов</h3>${partnerDeletionInfo(p)}${id&&!fromContract?partnerDeletionButtons(p):''}${docs.map((d,i)=>`<label class="row"><span>${d}</span><input name="doc${i}" type="checkbox" ${(p.docs||[]).includes(i)?'checked':''}></label>`).join('')}<p>Отметки заполняются вручную и не подтверждают подлинность.</p>${id&&!fromContract?`<button type="button" onclick="noteForm('${id}')">Записать контакт / заметку</button> <button type="button" onclick="contractRegister('partners','${id}')">Договоры</button>`:''}${id?`<h3>История</h3>${history(id)}`:''}</div>`,`savePartner(this,'${id||''}')`);const card=$('#modal form');
+function partnerForm(id, fromContract=false){let p=db.partners.find(p=>p.id===id)||{};form('Карточка контрагента',field('name','Название',p.name)+select('role','Тип контрагента',['Грузоотправитель','Перевозчик','Оба'],partnerRole(p))+`<div>${field('inn','ИНН',p.inn)}<div class="actions"><button type="button" data-partner-lookup>Дополнить по ИНН</button>${fromContract?'':'<button type="button" class="primary" data-open-verification>Проверить по ИНН</button>'}</div><div class="help" role="status" data-partner-lookup-status></div><div data-partner-lookup-results></div><small data-registry-status>${registryCheckBadge(p)}</small>${verificationSummary(p)}<input type="hidden" name="registryStatus" value="${esc(p.registryStatus||'')}"><input type="hidden" name="registryCheckedAt" value="${esc(p.registryCheckedAt||'')}"></div>`+field('contact','Контактное лицо',p.contact)+`<div>${field('phone','Основной телефон',p.phone,'tel')}${partnerCallButton(p)}</div>`+field('kpp','КПП',p.kpp)+`<label><span data-partner-registration-label>ОГРН / ОГРНИП</span><input name="ogrn" inputmode="numeric" value="${esc(p.ogrn||'')}"></label>`+field('address','Юридический адрес',p.address)+field('warehouseAddress','Адрес склада',p.warehouseAddress)+field('bank','Банк',p.bank)+`<div>${field('bik','БИК',p.bik)}<button type="button" data-bank-lookup>Найти банк по БИК</button><div class="help" role="status" data-bank-lookup-status></div></div>`+field('account','Расчётный счёт',p.account)+field('correspondentAccount','Корреспондентский счёт',p.correspondentAccount)+extraContactFields(p)+field('email','Почта',p.email,'email')+field('city','Город / район',p.city)+field('industry','Отрасль',p.industry)+field('website','Сайт',p.website)+field('checked','Дата проверки',p.checked,'date')+field('result','Результат проверки',p.result)+field('verificationSource','Источник проверки',p.verificationSource)+
+ (p.verificationBy?`<small>Проверил: ${esc(p.verificationBy)}</small>`:'')+`<div style="grid-column:1/-1"><h3>Чек-лист документов</h3>${partnerDeletionInfo(p)}${id&&!fromContract?partnerDeletionButtons(p):''}${docs.map((d,i)=>`<label class="row"><span>${d}</span><input name="doc${i}" type="checkbox" ${(p.docs||[]).includes(i)?'checked':''}></label>`).join('')}<p>Отметки заполняются вручную и не подтверждают подлинность.</p>${id&&!fromContract?`<button type="button" onclick="noteForm('${id}')">Записать контакт / заметку</button> <button type="button" onclick="contractRegister('partners','${id}')">Договоры</button>`:''}${id?`<h3>История</h3><div data-partner-history="${esc(id)}">${history(id)}</div>`:''}</div>`,`savePartner(this,'${id||''}')`);const card=$('#modal form');
  const original=new URLSearchParams(new FormData(card));
  preparePartnerLookup(card,id,fields=>{
   for(const name of fields)original.set(name,card.elements.namedItem(name).value);
@@ -205,6 +205,72 @@ function partnerForm(id, fromContract=false){let p=db.partners.find(p=>p.id===id
    input.dispatchEvent(new Event('input'));
   });
  }
+}
+function partnerCallButton(partner){
+ const phone=String(partner.phone||'').trim();
+ const number=phone.replace(/[\s().\-–—]/g,'');
+ if(!partner.id||!/^\+?\d{3,15}$/.test(number))return '';
+ return `<button type="button" data-call-partner="${esc(partner.id)}" data-call-number="${number}" aria-label="Позвонить: ${esc(phone)}">Позвонить</button>`;
+}
+
+let pendingPartnerCall=null;
+document.addEventListener('click',event=>{
+ const button=event.target.closest('button[data-call-partner]');
+ if(!button||!currentUser)return;
+ pendingPartnerCall={partnerId:button.dataset.callPartner,userId:currentUser.id,background:false};
+ location.href='tel:'+button.dataset.callNumber;
+});
+function checkPartnerCallReturn(){
+ if(!pendingPartnerCall)return;
+ if(document.hidden||!document.hasFocus()){
+  pendingPartnerCall.background=true;
+  return;
+ }
+ if(!pendingPartnerCall.background)return;
+ const {partnerId,userId}=pendingPartnerCall;
+ pendingPartnerCall=null;
+ const partner=db.partners.find(p=>p.id===partnerId);
+ if(currentUser?.id===userId&&partner)showPartnerCallResult(partner,userId);
+}
+document.addEventListener('visibilitychange',checkPartnerCallReturn);
+window.addEventListener('blur',checkPartnerCallReturn);
+window.addEventListener('focus',checkPartnerCallReturn);
+
+function showPartnerCallResult(partner,userId){
+ const dialog=document.createElement('dialog');
+ dialog.setAttribute('aria-labelledby','partnerCallResultTitle');
+ dialog.innerHTML=`<h2 id="partnerCallResultTitle">Результат звонка</h2><p>${esc(partner.name)}</p>
+  <form><label>Итог разговора / договорённости<textarea name="text" required maxlength="49992" autofocus></textarea></label>
+  <div class="actions"><button type="button">Пропустить</button><button class="primary">Сохранить</button></div></form>`;
+ const form=dialog.querySelector('form');
+ const skip=form.querySelector('button[type="button"]');
+ const save=form.querySelector('.primary');
+ skip.addEventListener('click',()=>dialog.close());
+ dialog.addEventListener('close',()=>dialog.remove(),{once:true});
+ dialog.addEventListener('cancel',event=>{if(save.disabled)event.preventDefault();});
+ form.addEventListener('submit',async event=>{
+  event.preventDefault();
+  if(save.disabled)return;
+  const text=form.elements.text.value.trim();
+  if(!text)return toast('Введи результат звонка');
+  if(currentUser?.id!==userId||!db.partners.some(p=>p.id===partner.id)){
+   dialog.close();
+   return toast('Карточка контрагента недоступна');
+  }
+  save.disabled=skip.disabled=true;
+  const next=structuredClone(db);
+  next.notes.unshift({id:uid(),date:new Date().toISOString(),partner:partner.id,text:'Звонок: '+text});
+  if(await persist(next)){
+   const historyPanel=$('#modal [data-partner-history]');
+   if(historyPanel?.dataset.partnerHistory===partner.id)historyPanel.innerHTML=history(partner.id);
+   dialog.close();
+   toast('Результат звонка сохранён');
+  }else{
+   save.disabled=skip.disabled=false;
+  }
+ });
+ document.body.append(dialog);
+ dialog.showModal();
 }
 function prepareBankLookup(card){
  const bik=card.elements.bik;
