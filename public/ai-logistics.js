@@ -44,6 +44,12 @@ function renderAiLogistics(app){
      ${logisticsNumber('carrier','Ставка перевозчика, ₽',0.01)}${logisticsVat('carrier')}
      ${logisticsSelect('paymentMode','Оплата перевозчику',logisticsPayments)}
      ${logisticsNumber('paymentDays','Срок отсрочки, дней',1,365)}
+    </div>
+    <div class="ai-carrier-rates">
+     <div class="actions"><button type="button" data-find-rates>Подобрать ставку</button>
+      <button type="button" data-add-source>Добавить ставку из источника</button></div>
+     <p data-rate-message role="status">Укажи маршрут и параметры машины. Ставку перевозчика для поиска вводить не нужно.</p>
+     <div data-rate-options></div>
     </div></fieldset>
     <label>Условия оплаты и комментарий<input name="payment" maxlength="500"></label>
     <div class="actions"><button type="submit" class="primary">Рассчитать и сохранить</button>
@@ -55,6 +61,7 @@ function renderAiLogistics(app){
  const form=app.querySelector('#logisticsForm');
  form.elements.loadingDate.value=today();
  form.elements.extras.value='0';
+ const submit=form.querySelector('button[type=submit]');
  const updateTerms=()=>{
   for(const prefix of ['client','carrier']){
    const rate=form.elements[prefix+'VatRate'];
@@ -71,7 +78,7 @@ function renderAiLogistics(app){
  form.addEventListener('submit',async event=>{
   event.preventDefault();
   const status=form.querySelector('[data-form-status]');
-  const button=form.querySelector('button');
+  const button=submit;
   button.disabled=true;
   status.textContent='Сохраняем расчёт…';
   try{
@@ -83,7 +90,89 @@ function renderAiLogistics(app){
   }catch(error){status.textContent=error.message}
   finally{button.disabled=false}
  });
+ enableLogisticsRateSearch(form);
  loadLogisticsHistory();
+}
+
+function enableLogisticsRateSearch(form){
+ const fields=['from','to','weight','body','loadingDate','carrierVatMode','carrierVatRate','paymentMode','paymentDays'];
+ const message=form.querySelector('[data-rate-message]');
+ const options=form.querySelector('[data-rate-options]');
+ const carrier=form.elements.carrier;
+ let ticket=0,timer;
+ const routeValues=()=>Object.fromEntries(fields.filter(key=>!form.elements[key].disabled)
+  .map(key=>[key,form.elements[key].value.trim()]));
+ const ready=()=>fields.every(key=>{
+  const field=form.elements[key];
+  return field.disabled || (field.value.trim() && field.validity.valid && (key!=='carrierVatRate'||Number(field.value)>0));
+ });
+ function display({market,crm},route){
+  const query=new URLSearchParams({text:`грузоперевозки ${route.from} ${route.to} ${route.weight} т ${route.body} ставка`});
+  message.textContent='Выбери вариант, чтобы подставить цену. Условия предложения можно уточнить перед расчётом.';
+  const group=(title,rows)=>rows.length?`<div class="ai-rate-choice"><h3>${esc(title)}</h3>
+   ${rows.map(([amount,source])=>`<div class="row"><small>${esc(source)}</small><button type="button" data-set-rate="${amount}">${logisticsMoney(amount/100)}</button></div>`).join('')}</div>`:'';
+  options.innerHTML=group('Машины в CRM · условия оплаты уточнить',crm.map(row=>
+    [row.amount_minor,`${row.name} · подача ${row.date} · ${row.capacity} т`]))+
+   Object.entries(logisticsKinds).map(([kind,label])=>group(label,market[kind].observations.map(row=>
+    [row.amount_minor,`${row.origin} · ${row.observation_date} · ${row.reference}`]))).join('');
+  if(!options.firstElementChild)message.textContent='Подходящие ставки пока не найдены. Можно добавить цену из открытого источника или предложения перевозчика.';
+  options.insertAdjacentHTML('beforeend',`<p><a class="link" target="_blank" rel="noopener noreferrer" href="https://yandex.ru/search/?${esc(query)}">Поискать тарифы по маршруту в интернете ↗</a></p>`);
+  for(const button of options.querySelectorAll('[data-set-rate]')){
+   button.addEventListener('click',()=>{
+    carrier.value=(Number(button.dataset.setRate)/100).toFixed(2);
+    message.textContent='Ставка подставлена. Проверь условия перевозчика перед сохранением.';
+   });
+  }
+ }
+ async function find(){
+  clearTimeout(timer);
+  const run=++ticket;
+  if(!ready()){
+   message.textContent='Для поиска заполни маршрут, тоннаж, дату и параметры ставки.';
+   options.replaceChildren();
+   return;
+  }
+  const route=routeValues();
+  message.textContent='Ищем ставки в CRM и сохранённых источниках…';
+  try{
+   const result=await api('/ai-logistics/suggest','POST',route);
+   if(run===ticket&&form.isConnected)display(result,route);
+  }catch(error){if(run===ticket&&form.isConnected)message.textContent=error.message}
+ }
+ form.addEventListener('input',event=>{
+  if(!fields.includes(event.target.name))return;
+  clearTimeout(timer);
+  ticket++;
+  options.replaceChildren();
+  timer=setTimeout(find,380);
+ });
+ form.querySelector('[data-find-rates]').addEventListener('click',find);
+ form.querySelector('[data-add-source]').addEventListener('click',()=>{
+  if(!ready()){find();return}
+  const route=routeValues();
+  show(`<h2>Ставка из источника</h2><p>${esc(route.from)} → ${esc(route.to)} · ${esc(route.weight)} т · ${esc(route.body)}. Укажи цену на условиях НДС и оплаты из формы рейса.</p>
+   <form data-new-quote><div class="formgrid">
+    ${logisticsSelect('kind','Тип данных',logisticsKinds)}
+    ${logisticsNumber('amount','Ставка, ₽',0.01)}
+    <label>Первоисточник<input name="origin" maxlength="200" required></label>
+    <label>Ссылка или номер записи<input name="reference" maxlength="400" required></label>
+    <label>Дата наблюдения<input name="date" type="date" value="${today()}" max="${today()}" required></label>
+    </div><div class="actions"><button type="button" data-close-quote>Отмена</button>
+    <button class="primary" type="submit">Сохранить ставку</button></div><p role="status"></p></form>`);
+  const editor=$('#modal [data-new-quote]');
+  editor.querySelector('[data-close-quote]').addEventListener('click',closeModal);
+  editor.addEventListener('submit',async event=>{
+   event.preventDefault();
+   const button=editor.querySelector('[type=submit]');
+   button.disabled=true;
+   try{
+    await api('/ai-logistics/observations','POST',{route,observation:Object.fromEntries(new FormData(editor))});
+    if(editor.isConnected)closeModal();
+    if(form.isConnected)await find();
+   }catch(error){editor.querySelector('[role=status]').textContent=error.message}
+   finally{button.disabled=false}
+  });
+ });
 }
 
 async function loadLogisticsHistory(){

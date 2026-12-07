@@ -20,3 +20,9 @@
 .ai-rate-entry summary,.ai-market-group summary{cursor:pointer;color:#087267}
 .ai-observation{margin-top:12px}
 @media(max-width:1100px){.ai-logistics{grid-template-columns:minmax(0,1fr)}}
+.ai-carrier-rates p{margin:8px 0}
+.ai-rate-choice{margin:8px 0;padding:9px 10px;background:#f4f8fa;border-radius:8px}
+.ai-rate-choice h3{margin:0 0 4px;font-size:13px}
+.ai-rate-choice .row{padding:5px 0;gap:8px}
+.ai-rate-choice .row small{overflow-wrap:anywhere;min-width:0}
+.ai-rate-choice .row button{white-space:nowrap;flex-shrink:0}

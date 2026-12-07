@@ -85,8 +85,7 @@ def vat_terms(data, prefix):
     return mode, str(rate)
 
 
-def entered(data):
-    customer_vat, customer_rate = vat_terms(data, 'client')
+def route_terms(data):
     carrier_vat, carrier_rate = vat_terms(data, 'carrier')
     payment_mode = choice(data, 'paymentMode', PAYMENT_MODES)
     days = number(data, 'paymentDays', 'Отсрочка перевозчику', 365)
@@ -97,12 +96,19 @@ def entered(data):
         'weight': str(number(data, 'weight', 'Тоннаж', 200, Decimal('0.01'))),
         'body': choice(data, 'body', BODIES),
         'loadingDate': date_field(data, 'loadingDate', 'Дата загрузки'),
+        'carrierVatMode': carrier_vat, 'carrierVatRate': carrier_rate,
+        'paymentMode': payment_mode, 'paymentDays': int(days) if payment_mode == 'deferred' else 0,
+    }
+
+
+def entered(data):
+    customer_vat, customer_rate = vat_terms(data, 'client')
+    return {
+        **route_terms(data),
         'client': str(number(data, 'client', 'Ставка заказчика', minimum=Decimal('0.01'))),
         'carrier': str(number(data, 'carrier', 'Ставка перевозчика', minimum=Decimal('0.01'))),
         'extras': str(number(data, 'extras', 'Дополнительные расходы')),
         'clientVatMode': customer_vat, 'clientVatRate': customer_rate,
-        'carrierVatMode': carrier_vat, 'carrierVatRate': carrier_rate,
-        'paymentMode': payment_mode, 'paymentDays': int(days) if payment_mode == 'deferred' else 0,
         'payment': text(data, 'payment', 'Условия оплаты', 500, required=False),
     }
 
@@ -134,7 +140,8 @@ def calculate(data):
 
 
 def lane(data):
-    return json.dumps([data['from'].casefold(), data['to'].casefold()], ensure_ascii=False)
+    return json.dumps([' '.join((data.get(key) or '').split()).casefold() for key in ('from', 'to')],
+                      ensure_ascii=False)
 
 
 def read_analysis(q, identifier):
@@ -167,6 +174,52 @@ def market(q, data):
                         'latest': matches[0]['observation_date'] if count else None,
                         'rangeMinor': band, 'confidence': 'предварительная' if enough else 'недостаточно данных'}
     return result
+
+
+def crm_offers(q, data):
+    # Legacy truck listings have no verified payment terms or exact VAT rate.
+    # Return only listings explicitly priced without VAT and keep them outside the market band.
+    if data['carrierVatMode'] != 'none':
+        return []
+    row = q('SELECT data FROM workspace WHERE id=1').fetchone()
+    offers = []
+    for item in json.loads(row['data'])['items']:
+        if (item.get('kind') != 'truck' or item.get('body') != data['body']
+                or item.get('vat') != 'Без НДС' or item.get('deletionRequested')
+                or item.get('date') != data['loadingDate']
+                or lane(item) != lane(data)):
+            continue
+        try:
+            weight = Decimal(str(item.get('weight')))
+            rate = Decimal(str(item.get('rate')))
+            if not weight.is_finite() or not rate.is_finite():
+                continue
+            if weight < Decimal(data['weight']) or not 0 < rate <= 1000000000:
+                continue
+        except InvalidOperation:
+            continue
+        offers.append({'amount_minor': int(rounded(rate) * 100), 'date': item['date'],
+                       'name': item.get('name') or 'Машина из CRM', 'capacity': str(weight)})
+    return sorted(offers, key=lambda offer: offer['amount_minor'])[:10]
+
+
+def save_observation(q, data, payload):
+    kind = choice(payload, 'kind', KINDS)
+    origin = text(payload, 'origin', 'Первоисточник').casefold()
+    reference = text(payload, 'reference', 'Номер или ссылка на запись', 400)
+    observed = date_field(payload, 'date', 'Дата ставки')
+    if observed > today().isoformat():
+        abort(400, 'Дата наблюдения не может быть в будущем')
+    amount = number(payload, 'amount', 'Ставка', minimum=Decimal('0.01'))
+    if not q("""INSERT INTO logistics_observations
+                (id,actor,lane,body,tonnage,vat_mode,vat_rate,payment_mode,payment_days,
+                 kind,origin,reference,observation_date,amount_minor)
+                VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+                ON CONFLICT(actor,kind,origin,reference) DO NOTHING""",
+             (str(uuid.uuid4()), g.user['id'], lane(data), data['body'], data['weight'],
+              data['carrierVatMode'], data['carrierVatRate'], data['paymentMode'], data['paymentDays'],
+              kind, origin, reference, observed, int(amount * 100))).rowcount:
+        abort(409, 'Эта запись первоисточника уже добавлена')
 
 
 def register_ai_logistics(app, db, audit):
@@ -207,27 +260,28 @@ def register_ai_logistics(app, db, audit):
             analysis = read_analysis(q, identifier)
             return jsonify(analysis=analysis, market=market(q, analysis['data']))
 
+    @app.post('/api/ai-logistics/suggest')
+    def ai_suggest():
+        data = route_terms(request.json)
+        with db() as q:
+            return jsonify(market=market(q, data), crm=crm_offers(q, data))
+
+    @app.post('/api/ai-logistics/observations')
+    def ai_add_observation():
+        payload = request.json
+        data = route_terms(payload.get('route') if isinstance(payload.get('route'), dict) else {})
+        observation = payload.get('observation')
+        if not isinstance(observation, dict):
+            abort(400, 'Укажи данные наблюдения')
+        with db() as q:
+            save_observation(q, data, observation)
+            return jsonify(market=market(q, data), crm=crm_offers(q, data)), 201
+
     @app.post('/api/ai-logistics/analysis/<identifier>/observations')
     def ai_observation(identifier):
-        payload = request.json
-        kind = choice(payload, 'kind', KINDS)
-        origin = text(payload, 'origin', 'Первоисточник').casefold()
-        reference = text(payload, 'reference', 'Номер или ссылка на запись', 400)
-        observed = date_field(payload, 'date', 'Дата ставки')
-        if observed > today().isoformat():
-            abort(400, 'Дата наблюдения не может быть в будущем')
-        amount = number(payload, 'amount', 'Ставка', minimum=Decimal('0.01'))
         with db() as q:
             data = read_analysis(q, identifier)['data']
-            if not q("""INSERT INTO logistics_observations
-                        (id,actor,lane,body,tonnage,vat_mode,vat_rate,payment_mode,payment_days,
-                         kind,origin,reference,observation_date,amount_minor)
-                        VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)
-                        ON CONFLICT(actor,kind,origin,reference) DO NOTHING""",
-                     (str(uuid.uuid4()), g.user['id'], lane(data), data['body'], data['weight'],
-                      data['carrierVatMode'], data['carrierVatRate'], data['paymentMode'], data['paymentDays'],
-                      kind, origin, reference, observed, int(amount * 100))).rowcount:
-                abort(409, 'Эта запись первоисточника уже добавлена')
+            save_observation(q, data, request.json)
             return jsonify(market=market(q, data)), 201
 
     @app.post('/api/ai-logistics/analysis/<identifier>/deal')

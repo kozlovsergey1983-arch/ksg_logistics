@@ -1,3 +1,4 @@
+import json
 from tempfile import TemporaryDirectory
 import unittest
 
@@ -69,6 +70,29 @@ class LogisticsTest(unittest.TestCase):
         self.assertEqual(third.json['market']['offer']['rangeMinor'], [8000000, 11000000])
         self.assertEqual(third.json['market']['completed']['count'], 0)
         self.assertEqual(self.analysis(carrierVatMode='none')['market']['offer']['count'], 0)
+
+    def test_suggest_without_carrier_rate(self):
+        route = dict(self.data)
+        del route['carrier']
+        paths = ('/ai-logistics/suggest', '/ai-logistics/observations')
+        with self.app.crm_db() as q:
+            state = json.loads(q('SELECT data FROM workspace WHERE id=1').fetchone()['data'])
+            state['items'].append({
+                'id': 'truck-1', 'kind': 'truck', 'from': 'Москва', 'to': 'Тула',
+                'body': 'Тент', 'weight': 20, 'rate': 92000, 'vat': 'Без НДС',
+                'name': 'Машина КСГ', 'date': today().isoformat(),
+            })
+            q('UPDATE workspace SET data=? WHERE id=1', (json.dumps(state),))
+        result = self.mutate(paths[0], route)
+        self.assertEqual(result.status_code, 200, result.json)
+        self.assertEqual(result.json['crm'][0]['amount_minor'], 9200000)
+        self.assertEqual(result.json['market']['offer']['count'], 0)
+        quote = {'kind': 'offer', 'origin': 'Источник', 'reference': 'https://example.test/quote',
+                 'amount': '95000', 'date': today().isoformat()}
+        added = self.mutate(paths[1], {'route': route, 'observation': quote})
+        self.assertEqual(added.status_code, 201, added.json)
+        self.assertEqual(added.json['market']['offer']['observations'][0]['amount_minor'], 9500000)
+        self.assertEqual(self.client.get('/api/ai-logistics/history').json['history'], [])
 
     def test_feature_flag_and_authentication(self):
         anonymous = self.app.test_client()
