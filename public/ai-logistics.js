@@ -24,8 +24,41 @@ function logisticsMoney(value){
  return Number(value).toLocaleString('ru-RU',{style:'currency',currency:'RUB'});
 }
 
-function renderAiLogistics(app){
- app.innerHTML=heading('ИИ-логист','Рассчитай прибыль рейса и сравни ставки по своим источникам.')+
+let cargoCalculation=false;
+
+function cargoTabs(withCalculator){
+ const calculation=withCalculator&&logisticsEnabled()&&cargoCalculation;
+ const active=tab=>((calculation?'calculation':kind)===tab?'active':'');
+ return `<div class="tabs" aria-label="Грузы и перевозчики">
+  <button type="button" class="${active('cargo')}" onclick="setCargoTab('cargo')">Грузы</button>
+  <button type="button" class="${active('truck')}" onclick="setCargoTab('truck')">Перевозчики / машины</button>
+  ${withCalculator&&logisticsEnabled()?`<button type="button" class="${active('calculation')}" onclick="setCargoTab('calculation')">Расчёт рейса</button>`:''}
+ </div>`;
+}
+
+function setCargoTab(tab){
+ cargoCalculation=tab==='calculation';
+ if(!cargoCalculation)kind=tab;
+ render();
+}
+
+function openCargoRate(id){
+ const item=db.items.find(item=>item.id===id&&item.kind==='cargo'&&!item.deletionRequested);
+ const panel=$('#cargoRatePanel');
+ if(!logisticsEnabled()||!item||!panel)return;
+ panel.hidden=false;
+ panel.innerHTML=`<header class="cargo-rate-header"><h2>Расчёт рейса</h2>
+  <button type="button" aria-label="Закрыть расчёт" data-close-rate>×</button></header><div data-cargo-calculation></div>`;
+ panel.querySelector('[data-close-rate]').addEventListener('click',()=>{
+  panel.hidden=true;
+  panel.replaceChildren();
+ });
+ renderAiLogistics(panel.querySelector('[data-cargo-calculation]'),item);
+ if(matchMedia('(max-width: 1250px)').matches)panel.scrollIntoView({block:'start'});
+}
+
+function renderAiLogistics(app,item){
+ app.innerHTML=
   `<div class="ai-logistics">
    <form id="logisticsForm" class="panel">
     <h2>Параметры рейса</h2>
@@ -61,11 +94,25 @@ function renderAiLogistics(app){
  const form=app.querySelector('#logisticsForm');
  form.elements.loadingDate.value=today();
  form.elements.extras.value='0';
+ if(item){
+  for(const [key,value] of Object.entries({
+   from:item.from,to:item.to,weight:item.weight,loadingDate:item.date,client:Number(item.rate)>0?item.rate:'',
+  }))if(value!=null&&value!=='')form.elements[key].value=value;
+  if(item.body)form.elements.body.value=item.body;
+  if(!form.elements.body.value)form.elements.body.value='Другой';
+  if(item.vat==='С НДС')form.elements.clientVatMode.value='included';
+  else if(item.vat!=='Без НДС'){
+   const vat=form.elements.clientVatMode;
+   vat.prepend(new Option('Уточни НДС заказчика',''));
+   vat.value='';
+   vat.required=true;
+  }
+ }
  const submit=form.querySelector('button[type=submit]');
  const updateTerms=()=>{
   for(const prefix of ['client','carrier']){
    const rate=form.elements[prefix+'VatRate'];
-   rate.disabled=form.elements[prefix+'VatMode'].value==='none';
+   rate.disabled=!form.elements[prefix+'VatMode'].value||form.elements[prefix+'VatMode'].value==='none';
    rate.closest('label').hidden=rate.disabled;
   }
   const days=form.elements.paymentDays;
@@ -90,7 +137,8 @@ function renderAiLogistics(app){
   }catch(error){status.textContent=error.message}
   finally{button.disabled=false}
  });
- enableLogisticsRateSearch(form);
+ const findRates=enableLogisticsRateSearch(form);
+ if(item)findRates();
  loadLogisticsHistory();
 }
 
@@ -173,6 +221,7 @@ function enableLogisticsRateSearch(form){
    finally{button.disabled=false}
   });
  });
+ return find;
 }
 
 async function loadLogisticsHistory(){

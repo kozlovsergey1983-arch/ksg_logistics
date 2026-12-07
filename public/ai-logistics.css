@@ -26,3 +26,18 @@
 .ai-rate-choice .row{padding:5px 0;gap:8px}
 .ai-rate-choice .row small{overflow-wrap:anywhere;min-width:0}
 .ai-rate-choice .row button{white-space:nowrap;flex-shrink:0}
+.cargo-workbench{display:grid;grid-template-columns:minmax(0,1.65fr) minmax(330px,1fr);gap:14px;align-items:start}
+.cargo-workbench:has(.cargo-rate-panel[hidden]){display:block}
+.cargo-workbench>.tablewrap{min-width:0}
+.cargo-rate-panel{background:#f5f8fa;border:1px solid #d5dfe6;border-radius:12px;padding:12px;min-width:0}
+.cargo-rate-header{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:12px}
+.cargo-rate-header h2{margin:0}
+.cargo-rate-panel .ai-logistics{grid-template-columns:minmax(0,1fr)}
+.cargo-rate-panel .ai-logistics .panel{padding:14px}
+.cargo-rate-panel .ai-logistics .formgrid{grid-template-columns:repeat(2,minmax(0,1fr))}
+.cargo-rate-panel .formgrid label{min-width:0}
+.cargo-rate-action{color:#087267;border-color:#087267}
+.cargo-calculation-tabs{margin-bottom:14px}
+.cargo-calculation-tabs .tabs{margin:0}
+@media(max-width:1250px){.cargo-workbench{display:block}.cargo-rate-panel{margin-top:12px}}
+@media(max-width:480px){.cargo-rate-panel .ai-logistics .formgrid{grid-template-columns:minmax(0,1fr)}}
