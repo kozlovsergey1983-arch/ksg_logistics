@@ -217,8 +217,13 @@ let pendingPartnerCall=null;
 document.addEventListener('click',event=>{
  const button=event.target.closest('button[data-call-partner]');
  if(!button||!currentUser)return;
- pendingPartnerCall={partnerId:button.dataset.callPartner,userId:currentUser.id,background:false};
- location.href='tel:'+button.dataset.callNumber;
+ const call={partnerId:button.dataset.callPartner,userId:currentUser.id,number:button.dataset.callNumber};
+ if(window.ksgNativePartnerCalls){
+  if(window.prompt('ksg-android:dial-partner',JSON.stringify(call))!=='ok')toast('Не удалось открыть приложение «Телефон»');
+  return;
+ }
+ pendingPartnerCall={...call,background:false};
+ location.href='tel:'+call.number;
 });
 function checkPartnerCallReturn(){
  if(!pendingPartnerCall)return;
@@ -229,6 +234,17 @@ function checkPartnerCallReturn(){
  if(!pendingPartnerCall.background)return;
  const {partnerId,userId}=pendingPartnerCall;
  pendingPartnerCall=null;
+ openPartnerCallResult(partnerId,userId);
+}
+function resumeNativePartnerCall(){
+ if(!window.ksgNativePartnerCalls||!currentUser||currentUser.must_change||document.body.classList.contains('locked'))return;
+ const value=window.prompt('ksg-android:take-partner-call','');
+ if(value){
+  const {partnerId,userId}=JSON.parse(value);
+  openPartnerCallResult(partnerId,userId);
+ }
+}
+function openPartnerCallResult(partnerId,userId){
  const partner=db.partners.find(p=>p.id===partnerId);
  if(currentUser?.id===userId&&partner)showPartnerCallResult(partner,userId);
 }
@@ -240,9 +256,18 @@ function showPartnerCallResult(partner,userId){
  const dialog=document.createElement('dialog');
  dialog.setAttribute('aria-labelledby','partnerCallResultTitle');
  dialog.innerHTML=`<h2 id="partnerCallResultTitle">Результат звонка</h2><p>${esc(partner.name)}</p>
-  <form><label>Итог разговора / договорённости<textarea name="text" required maxlength="49992" autofocus></textarea></label>
+  <form><label>Результат<select name="outcome" required autofocus><option value="">Выбери результат</option>
+  <option>Договорились</option><option>Не ответил</option><option>Перезвонить</option><option>Неактуально</option><option>Звонок отменён</option></select></label>
+  <label>Договорённости<textarea name="text" maxlength="5000"></textarea></label>
+  ${partner.archived||partner.deletionRequested?'':`<label class="row"><span>Запланировать повторный звонок</span><input type="checkbox" name="callback"></label>
+  <fieldset hidden disabled><legend>Повторный звонок</legend>${field('date','Дата',today(),'date')}${field('time','Время (Москва)','10:00','time')}</fieldset>`}
   <div class="actions"><button type="button">Пропустить</button><button class="primary">Сохранить</button></div></form>`;
  const form=dialog.querySelector('form');
+ const callback=form.elements.callback;
+ if(callback){
+  const schedule=form.querySelector('fieldset');
+  callback.addEventListener('change',()=>{schedule.hidden=schedule.disabled=!callback.checked;});
+ }
  const skip=form.querySelector('button[type="button"]');
  const save=form.querySelector('.primary');
  skip.addEventListener('click',()=>dialog.close());
@@ -251,15 +276,23 @@ function showPartnerCallResult(partner,userId){
  form.addEventListener('submit',async event=>{
   event.preventDefault();
   if(save.disabled)return;
-  const text=form.elements.text.value.trim();
-  if(!text)return toast('Введи результат звонка');
+  const {outcome,text,date,time}=values(form);
+  if(!outcome)return toast('Выбери результат звонка');
   if(currentUser?.id!==userId||!db.partners.some(p=>p.id===partner.id)){
    dialog.close();
    return toast('Карточка контрагента недоступна');
   }
-  save.disabled=skip.disabled=true;
   const next=structuredClone(db);
-  next.notes.unshift({id:uid(),date:new Date().toISOString(),partner:partner.id,text:'Звонок: '+text});
+  const summary=outcome+(text.trim()?' — '+text.trim():'');
+  if(callback?.checked){
+   const target=next.partners.find(p=>p.id===partner.id);
+   if(target.archived||target.deletionRequested)return toast('Карточка недоступна для повторного звонка');
+   if(!(taskInstant({date,time})>Date.now()))return toast('Выбери будущее время по Москве');
+   next.calls.unshift({id:uid(),taskType:'Звонок',name:'Перезвонить: '+target.name,partner:target.id,
+    phone:target.phone||'',date,time,topic:summary,assigneeId:userId,reminder:'0',done:false});
+  }
+  save.disabled=skip.disabled=true;
+  next.notes.unshift({id:uid(),date:new Date().toISOString(),partner:partner.id,text:'Звонок: '+summary});
   if(await persist(next)){
    const historyPanel=$('#modal [data-partner-history]');
    if(historyPanel?.dataset.partnerHistory===partner.id)historyPanel.innerHTML=history(partner.id);
