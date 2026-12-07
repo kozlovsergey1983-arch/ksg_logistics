@@ -17,6 +17,7 @@ from pathlib import Path
 from crm_diadoc import DIADOC_SCHEMA, environment_settings, register_diadoc
 from crm_contracts import CONTRACT_SCHEMA, register_contracts
 from crm_chat import CHAT_SCHEMA, register_chat
+from crm_push import PUSH_SCHEMA, register_push
 from crm_workspace import in_call_queue, normalize_partners, partner_transitions, repeat_task, task_transitions, validate_partner
 from excel_import import read_contacts, merge_contacts
 
@@ -37,7 +38,7 @@ SCHEMA = [
     'CREATE TABLE IF NOT EXISTS workspace (id INTEGER PRIMARY KEY, revision INTEGER NOT NULL, data TEXT NOT NULL)',
     'CREATE TABLE IF NOT EXISTS audit (id TEXT PRIMARY KEY, created BIGINT NOT NULL, actor TEXT NOT NULL, action TEXT NOT NULL, target TEXT NOT NULL)',
     'CREATE TABLE IF NOT EXISTS attempts (login TEXT PRIMARY KEY, count INTEGER NOT NULL, reset BIGINT NOT NULL)',
-] + DOCUMENT_SCHEMA + ROUTE_SCHEMA + CHAT_SCHEMA + CONTRACT_SCHEMA + DIADOC_SCHEMA
+] + DOCUMENT_SCHEMA + ROUTE_SCHEMA + CHAT_SCHEMA + PUSH_SCHEMA + CONTRACT_SCHEMA + DIADOC_SCHEMA
 
 
 def create_app(config=None):
@@ -49,6 +50,7 @@ def create_app(config=None):
                       SESSION_COOKIE_HTTPONLY=True, SESSION_COOKIE_SAMESITE='Lax', SESSION_COOKIE_SECURE=True)
     app.config['CONTRACT_COMPANY'] = json.loads(os.getenv('CONTRACT_COMPANY_JSON', '{}'))
     app.config['DIADOC'] = environment_settings()
+    app.config['FCM_PROJECT_ID'] = os.getenv('FCM_PROJECT_ID', '')
     if config:
         app.config.update(config)
     if not app.config['SECRET_KEY'] or len(app.config['SECRET_KEY']) < 32:
@@ -637,6 +639,7 @@ def create_app(config=None):
         return jsonify(**result, revision=revision)
 
     register_chat(app, db)
+    register_push(app, db)
     register_contracts(app, db, admin, audit)
     register_diadoc(app, db, admin, audit)
     register_routes(app, db)
