@@ -177,6 +177,15 @@ def checked_tariffs(data):
     return sorted(tariffs, key=lambda row: row['amount'])
 
 
+def distinct_tariffs(*groups):
+    by_source = {}
+    for group in groups:
+        for row in group:
+            source = urlsplit(row['url']).hostname.removeprefix('www.')
+            by_source.setdefault(source, row)
+    return sorted(by_source.values(), key=lambda row: row['amount'])
+
+
 def lane(data):
     return json.dumps([' '.join((data.get(key) or '').split()).casefold() for key in ('from', 'to')],
                       ensure_ascii=False)
@@ -356,6 +365,7 @@ def register_ai_logistics(app, db, audit):
         if replay and (not sample or not route_matches):
             abort(503, 'Для поиска по этому маршруту нужен ключ Yandex Search API на тестовом сервере')
         attempt = str(uuid.uuid4())
+        tariffs = checked_tariffs(data)
         if production:
             now = datetime.now(MSK)
             started = int(now.timestamp())
@@ -374,19 +384,32 @@ def register_ai_logistics(app, db, audit):
                         JOIN logistics_search_locks l ON l.attempt=h.id WHERE l.fingerprint=?""",
                                  (fingerprint,)).fetchone()
                     remaining = paid_remaining(q)
-                    if previous['result'] is None:
+                    if previous['result'] is None and (not previous['error'] or not tariffs):
                         return jsonify(error=previous['error'] or 'Поиск по этому маршруту уже выполняется',
                                        remaining=remaining), 409
-                    return jsonify(**json.loads(previous['result']), cached=True, remaining=remaining,
+                    saved = json.loads(previous['result']) if previous['result'] else {'links': [], 'tariffs': []}
+                    if len(saved['tariffs']) < 2:
+                        merged = distinct_tariffs(saved['tariffs'],
+                                                 [{**row, 'checkedAt': now.isoformat()} for row in tariffs])
+                        if len(merged) > len(saved['tariffs']):
+                            saved['tariffs'] = merged
+                            q('UPDATE logistics_search_history SET result=? WHERE id=?', (json.dumps(saved), previous['id']))
+                    return jsonify(**saved, cached=True, remaining=remaining,
                                    searchedAt=datetime.fromtimestamp(previous['started'], MSK).isoformat(),
                                    history=search_history(q, route, previous['id']), carrierBudget=budget)
-                if not q("""INSERT INTO logistics_web_days (day, requests) VALUES (?, 1)
+                direct = len(tariffs) >= 2
+                if not direct and not q("""INSERT INTO logistics_web_days (day, requests) VALUES (?, 1)
                          ON CONFLICT (day) DO UPDATE SET requests=logistics_web_days.requests + 1
                          WHERE logistics_web_days.requests < 100""",
                          (now.date().isoformat(),)).rowcount:
                     abort(429, 'Суточный лимит поиска в Яндексе исчерпан (100 запросов по Москве)')
                 q("""INSERT INTO logistics_search_history (id,route,fingerprint,started,terms)
                      VALUES (?,?,?,?,?)""", (attempt, route, fingerprint, started, json.dumps(terms)))
+                if direct:
+                    result = {'links': [], 'tariffs': tariffs, 'direct': True}
+                    q('UPDATE logistics_search_history SET result=? WHERE id=?', (json.dumps(result), attempt))
+                    return jsonify(**result, carrierBudget=budget, searchedAt=now.isoformat(),
+                                   history=search_history(q, route, attempt), remaining=paid_remaining(q))
         elif not replay:
             with db() as q:
                 if not q("""INSERT INTO logistics_web_trials
@@ -400,7 +423,10 @@ def register_ai_logistics(app, db, audit):
                 with open(sample, 'rb') as fixture:
                     links = logistics_web.parse_results(fixture.read(logistics_web.LIMIT + 1))
             else:
-                query = f"{data['from']} {data['to']} грузоперевозки {data['body']} {data['weight']} т цена за рейс"
+                weight = format(Decimal(data['weight']).normalize(), 'f')
+                cities = normalized if production else data
+                query = (f"{cities['from']} {cities['to']} грузоперевозки {data['body']} {weight} тонн "
+                         "выделенная машина цена за рейс -сборный -догруз -такси")
                 links = logistics_web.search(query, folder, key)
         except (OSError, ValueError, KeyError, ParseError) as error:
             message = (f'Yandex Search API вернул HTTP {error.code}.' if isinstance(error, HTTPError)
@@ -411,14 +437,7 @@ def register_ai_logistics(app, db, audit):
                     return jsonify(error=message + ' Повторный платный поиск доступен через 24 часа.',
                                    remaining=paid_remaining(q)), 502
             abort(502, message + ' Автоповтора нет.')
-        tariffs = checked_tariffs(data)
-        seen_sources = {urlsplit(row['url']).hostname.removeprefix('www.') for row in tariffs}
-        for row in logistics_web.search_tariffs(data, links):
-            source = urlsplit(row['url']).hostname.removeprefix('www.')
-            if source not in seen_sources:
-                seen_sources.add(source)
-                tariffs.append(row)
-        tariffs.sort(key=lambda row: row['amount'])
+        tariffs = distinct_tariffs(tariffs, logistics_web.search_tariffs(data, links))
         result = {'links': [{'url': link['url'], 'title': link['title']} for link in links],
                   'tariffs': tariffs}
         if production:

@@ -56,6 +56,26 @@ class LogisticsTest(unittest.TestCase):
             self.assertEqual(len(fresh['history']), 1)
             self.assertEqual(fresh['history'][0]['terms']['to'], 'Тула')
 
+    def test_two_direct_tariffs_avoid_paid_search_and_fill_empty_history(self):
+        self.app.config.update(APP_ENV='production', KSG_YANDEX_SEARCH_FOLDER='fixture',
+                               KSG_YANDEX_SEARCH_KEY='fixture')
+        url = '/ai-logistics/web-search'
+        rates = [{'url': 'https://carrier-a.example/hub', 'amount': 61000},
+                 {'url': 'https://carrier-b.example/hub', 'amount': 65000}]
+        with patch('ai_logistics.logistics_web.search', return_value=[]) as search, \
+                patch('ai_logistics.checked_tariffs', side_effect=[rates, [], rates]):
+            fresh = self.mutate(url, dict(self.data, to='Казань')).json
+            self.assertTrue(fresh['direct'])
+            self.assertEqual(fresh['remaining'], 100)
+            empty = self.mutate(url, self.data).json
+            self.assertFalse(empty['tariffs'])
+            recovered = self.mutate(url, self.data).json
+            self.assertTrue(recovered['cached'])
+            self.assertEqual(recovered['remaining'], 99)
+            self.assertEqual([row['amount'] for row in recovered['tariffs']], [61000, 65000])
+            self.assertIn('checkedAt', recovered['tariffs'][0])
+            self.assertEqual(search.call_count, 1)
+
     def test_menu_retains_order_and_supports_reset(self):
         csrf = self.client.get('/api/session').json['csrf']
         headers = {'X-CSRF-Token': csrf}

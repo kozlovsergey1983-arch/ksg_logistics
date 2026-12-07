@@ -183,6 +183,7 @@ _CYRILLIC = str.maketrans(dict(zip(
     'абвгдежзийклмнопрстуфхцчшщъыьэюя ',
     'a b v g d e zh z i y k l m n o p r s t u f kh ts ch sh shch - y - e yu ya -'.split(),
 )))
+_CYRILLIC.update({ord('ь'): None, ord('ъ'): None})
 
 
 def provider_tariffs(data, read=fetch):
@@ -203,7 +204,7 @@ def provider_tariffs(data, read=fetch):
     if capacity:
         cell = r'([\d ]+ руб\.|дог\.)'
         table = (r'1,5 тонны 3 тонны 5 тонн 10 тонн 20 тонн цены на грузоперевозки\s+'
-                 + route + r' цена актуальна и для маршрута\s+')
+                 + route + r'(?: цена актуальна и для маршрута)?\s+(?=тент\s)')
         # Limit the lookup to the verified table and select the requested column.
         sources.append((f'https://www.povoz.ru/{slug}', 'Повоз', table,
                         r'\b' + label + ' ' + r'\s+'.join([cell] * 5), capacity, False))
@@ -213,12 +214,13 @@ def provider_tariffs(data, read=fetch):
                         r'цены на грузоперевозки\s+' + route,
                         rf'фура [а-я]+ 20 тонн \({label_forus}\) от ([\d ]+) руб', 1, True))
 
-    if data['weight'] == '20.00':
-        east_body = {'тент': 'тент', 'изотерма': 'изотерма',
-                     'рефрижератор': 'рефрижератор', 'борт': 'борт'}[label]
-        sources.append((f'https://www.eastlines.ru/{slug}/fury-20-tonn/', 'EastLines',
-                        route + r' 20 тонн',
-                        rf'фура {east_body} с г/п 20 т\. характеристики автомобиля'
+    east_path = {'3.00': ('3-tonny', '3', 'тонны'), '5.00': ('5-tonn', '5', 'тонн'),
+                 '10.00': ('10-tonn', '10', 'тонн'), '20.00': ('fury-20-tonn', '20', 'тонн')}.get(data['weight'])
+    if east_path:
+        path, tons, unit = east_path
+        sources.append((f'https://www.eastlines.ru/{slug}/{path}/', 'EastLines',
+                        rf'{route} {tons} {unit}\b',
+                        rf'\b(?:фура )?{label} с г/п {tons} т\. характеристики автомобиля'
                         r'[^₽]{0,350}?цена по маршруту ' + route + r' ([\d ]+) ₽', 1, False))
 
     def extract(source):

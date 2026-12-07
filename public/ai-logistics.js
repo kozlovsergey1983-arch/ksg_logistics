@@ -275,7 +275,7 @@ function enableLogisticsRateSearch(form){
     ${result.history.map(search=>`<section class="ai-search-history"><strong>${searchTime(search.at)} МСК</strong>
     <p>${esc(search.terms.body)} · ${esc(Number(search.terms.weight))} т</p>
     ${search.tariffs.length?`<ul>${search.tariffs.map(row=>`<li><a href="${esc(row.url)}" target="_blank" rel="noopener noreferrer">${esc(row.origin)} ↗</a>
-       · ${row.minimum?'от ':''}${logisticsMoney(row.amount)}</li>`).join('')}</ul>`:'<p>Подходящих цен в тот раз не нашлось.</p>'}
+       · ${row.minimum?'от ':''}${logisticsMoney(row.amount)}${row.checkedAt?` · проверено ${searchTime(row.checkedAt)} МСК`:''}</li>`).join('')}</ul>`:'<p>Подходящих цен в тот раз не нашлось.</p>'}
     ${search.links.length?`<details><summary>Ссылки из выдачи</summary><ul>${search.links.map(link=>
      `<li><a href="${esc(link.url)}" target="_blank" rel="noopener noreferrer">${esc(link.title)} ↗</a></li>`).join('')}</ul></details>`:''}
     </section>`).join('')}</details>`:'';
@@ -285,17 +285,17 @@ function enableLogisticsRateSearch(form){
     <small>Предел без убытка: ${logisticsMoney(budget.ceiling)}</small></div>`:
     '<p>Укажи ставку заказчика, чтобы получить рекомендованный бюджет на машину.</p>'}
     <h3>Опубликованные тарифы</h3>
-    ${result.searchedAt?`<p>${result.cached?'Сохранённая выдача':'Новый поиск'} · ${searchTime(result.searchedAt)} МСК</p>`:''}
+    ${result.searchedAt?`<p>${result.cached?'Сохранённый поиск':result.direct?'Тарифы с сайтов перевозчиков · лимит не потрачен':'Новый поиск Яндекса'} · ${searchTime(result.searchedAt)} МСК</p>`:''}
     <p>${result.replay?'Поиск по сохранённой выдаче теста. ':''}Цены за рейс из открытых источников. НДС и условия оплаты уточняй у источника.</p>
     ${comparison('Ставка заказчика',form.elements.client.value)}${comparison('Ставка перевозчика',carrier.value)}
     ${result.tariffs.map((row,index)=>`<div><a class="link" target="_blank" rel="noopener noreferrer" href="${esc(row.url)}">${esc(row.origin)} ↗</a>
      <strong>${row.minimum?'от ':''}${logisticsMoney(row.amount)}</strong>
-     <small>${row.snippet?'Из фрагмента Яндекса · сверь с сайтом':row.date?esc(row.date):'Дата тарифа не указана'}</small>
+     <small>${row.checkedAt?`Проверено на сайте · ${searchTime(row.checkedAt)} МСК`:row.snippet?'Из фрагмента Яндекса · сверь с сайтом':row.date?esc(row.date):'Дата тарифа не указана'}</small>
      <meter min="0" max="${max}" value="${row.amount}" aria-label="${esc(row.origin)}"></meter>
      <button type="button" data-web-quote="${index}">Посчитать по этой цене</button></div>`).join('')||
      '<p>Для этих параметров нет подтверждённых публичных тарифов.</p>'}
     ${result.tariffs.length===1?'<p>Найдена одна подходящая цена. Других подтверждённых вариантов пока нет.</p>':''}
-    ${result.links.length?`<details><summary>Страницы из выдачи</summary><ul>${result.links.map(link=>
+    ${result.links.length?`<details><summary>Ссылки для ручной проверки</summary><ul>${result.links.map(link=>
      `<li><a class="link" href="${esc(link.url)}" target="_blank" rel="noopener noreferrer">${esc(link.title)} ↗</a></li>`).join('')}</ul></details>`:''}${earlier}</section>`;
    for(const button of webResults.querySelectorAll('[data-web-quote]')){
     button.addEventListener('click',()=>{
