@@ -331,7 +331,12 @@ def register_ai_logistics(app, db, audit):
         except (OSError, ValueError, KeyError, ParseError):
             abort(502, 'Не удалось прочитать ответ поиска. Автоповтора нет.')
         tariffs = logistics_web.public_tariffs() if route_matches else []
-        return jsonify(links=links, tariffs=tariffs, replay=replay)
+        verified_urls = {row['url'] for row in tariffs}
+        tariffs.extend(row for row in logistics_web.search_tariffs(data, links)
+                       if row['url'] not in verified_urls)
+        tariffs.sort(key=lambda row: row['amount'])
+        return jsonify(links=[{'url': link['url'], 'title': link['title']} for link in links],
+                       tariffs=tariffs, replay=replay)
 
     @app.post('/api/ai-logistics/observations')
     def ai_add_observation():

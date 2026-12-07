@@ -21,9 +21,7 @@ SOURCES = {
     'https://stcargo.ru/avtoperevozki-moskva-ekaterinburg': (
         'Сервис Транс-Карго', r'5 тонн 10 тонн 20 тонн Тент [\d ]+ [PР₽] [\d ]+ [PР₽] ([\d ]+) [PР₽]',
         False, False),
-    'https://www.eastlines.ru/moskva-ekaterinburg/fury-20-tonn/': (
-        'EastLines', r'из Москвы в Москву Тент, 20 тонн ([\d ]+) ₽',
-        False, False),
+
 }
 
 
@@ -56,7 +54,9 @@ def parse_results(raw):
             continue
         seen.add(url)
         results.append({'url': url, 'title': ''.join(doc.find('title').itertext())
-                        if doc.find('title') is not None else address.hostname})
+                        if doc.find('title') is not None else address.hostname,
+                        'passages': [' '.join(''.join(node.itertext()).split())[:1000]
+                                     for node in doc.findall('./passages/passage')[:5]]})
         if len(results) >= 10:
             break
     return results
@@ -100,3 +100,78 @@ def public_tariffs(read=fetch):
 
     with ThreadPoolExecutor(max_workers=4) as pool:
         return sorted(filter(None, pool.map(extract, SOURCES.items())), key=lambda row: row['amount'])
+
+
+def search_tariffs(data, links, read=fetch):
+    def city(value):
+        parts = [part.strip() for part in value.casefold().replace('ё', 'е').split(',')]
+        explicit = next((part[2:].lstrip('. ') for part in parts if re.match(r'^г[. ]', part)), '')
+        if explicit:
+            return explicit
+        return parts[0] if parts and re.fullmatch(r'[а-я][а-я -]*', parts[0]) else ''
+
+    origin, destination = city(data['from']), city(data['to'])
+    if not origin or not destination or origin == destination:
+        return []
+    route = re.compile(r'(?<!\w)' + re.escape(origin) + r'\s*[–—→-]\s*'
+                       + re.escape(destination) + r'(?!\w)')
+    body = {
+        'Тент': r'\bтент(?:ованн\w*)?\b',
+        'Изотерм': r'\bизотерм\w*\b',
+        'Рефрижератор': r'\bрефрижератор\w*\b',
+        'Открытый': r'\bоткрыт\w*\s+(?:кузов|платформ\w*)\b',
+        'Контейнер': r'\bконтейнер\w*\b',
+    }.get(data['body'])
+    if not body:
+        return []
+    weight = data['weight'].rstrip('0').rstrip('.').replace('.', '[.,]')
+    capacity = re.compile(r'(?<![\d.,-])' + weight + r'\s*(?:т|тонн(?:ы|а)?)(?!\w)')
+    price = re.compile(r'(?<![\d.,–—-])(?P<minimum>от\s+)?(?P<amount>\d{1,3}(?: \d{3})+|\d{4,9})'
+                       r'\s*(?:₽|руб(?:лей)?\.?)\s+за\s+(?:рейс|машину)\b')
+    def carrier_table(link):
+        url = link['url']
+        if not re.fullmatch(r'https://stcargo\.ru/avtoperevozki-[a-z0-9-]+/?', url):
+            return None
+        column = {'5.00': 1, '10.00': 2, '20.00': 3}.get(data['weight'])
+        label = {'Тент': 'Тент', 'Изотерм': 'Изотерма', 'Рефрижератор': 'Рефрижератор'}.get(data['body'])
+        if not column or not label or not route.search(link['title'].casefold().replace('ё', 'е')):
+            return None
+        try:
+            page = read(Request(url, headers={'User-Agent': 'KSG-CRM/1.0'})).decode('utf-8')
+        except (OSError, ValueError):
+            return None
+        heading = re.search(r'<h1\b[^>]*>(.*?)</h1>', page, re.I | re.S)
+        if not heading or not route.search(html.unescape(re.sub(r'<[^>]+>', ' ', heading[1])).casefold().replace('ё', 'е')):
+            return None
+        page = re.sub(r'<(script|style)\b[^>]*>.*?</\1>', ' ', page, flags=re.I | re.S)
+        plain = ' '.join(html.unescape(re.sub(r'<[^>]+>', ' ', page)).split())
+        tariff_table = plain.partition('5 тонн 10 тонн 20 тонн')[2][:1000]
+        row = re.search(r'(?<!\w)' + label + r' ([\d ]+) [PР₽] ([\d ]+) [PР₽] ([\d ]+) [PР₽]', tariff_table)
+        if not row:
+            return None
+        amount = int(row[column].replace(' ', ''))
+        return amount if 0 < amount <= 1_000_000_000 else None
+
+    rows = []
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        page_prices = list(pool.map(carrier_table, links))
+    for link, page_price in zip(links, page_prices):
+        if page_price is not None:
+            rows.append({'url': link['url'], 'origin': 'Сервис Транс-Карго', 'amount': page_price,
+                         'minimum': False, 'date': None})
+            continue
+        candidates = set()
+        for passage in link.get('passages', ()):
+            for part in re.split(r'(?<=[.!?;])\s+|…', passage.casefold().replace('ё', 'е')):
+                routes = list(route.finditer(part))
+                prices = list(price.finditer(part))
+                if (len(routes) != 1 or len(prices) != 1 or not re.search(body, part)
+                        or not capacity.search(part) or re.search(r'за\s+(?:км|час)|\bдо\s+\d|\bсборн\w*', part)):
+                    continue
+                match = prices[0]
+                candidates.add((int(match['amount'].replace(' ', '')), bool(match['minimum'])))
+        if len(candidates) == 1:
+            amount, minimum = candidates.pop()
+            rows.append({'url': link['url'], 'origin': urlsplit(link['url']).hostname,
+                         'amount': amount, 'minimum': minimum, 'date': None, 'snippet': True})
+    return rows
