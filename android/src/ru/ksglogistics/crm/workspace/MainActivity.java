@@ -301,8 +301,17 @@ public final class MainActivity extends Activity {
     }
 
     @Override protected void onPause() {
+        if (pendingPartnerCall != null) leftForDialer = true;
         CookieManager.getInstance().flush();
         super.onPause();
+    }
+
+    @Override protected void onResume() {
+        super.onResume();
+        if (leftForDialer && pendingPartnerCall != null && isCrm(Uri.parse(
+                web.getUrl() == null ? "" : web.getUrl()))) {
+            web.evaluateJavascript("window.resumeNativePartnerCall?.();", null);
+        }
     }
 
     @Override public void onBackPressed() {
