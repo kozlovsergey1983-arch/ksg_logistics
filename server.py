@@ -17,7 +17,7 @@ from pathlib import Path
 from ai_logistics import AI_SCHEMA, register_ai_logistics
 from crm_diadoc import DIADOC_SCHEMA, environment_settings, register_diadoc
 from crm_leads import LEAD_PATH, LEAD_SCHEMA, register_leads
-from crm_deals import FINAL_STAGES, register_deal_reports, update_deals, visible_deals
+from crm_deals import FINAL_STAGES, publish_search_cargo, register_deal_reports, update_deals, visible_deals
 from crm_contracts import CONTRACT_SCHEMA, register_contracts
 from crm_chat import CHAT_SCHEMA, register_chat
 from crm_push import PUSH_SCHEMA, register_push
@@ -488,6 +488,7 @@ def create_app(config=None):
                             abort(409, 'Выбери действующую карточку контрагента из базы')
             active_users = {u['id'] for u in q('SELECT id FROM users WHERE active=1').fetchall()}
             data['deals'] = update_deals(data['deals'], previous_data['deals'], g.user, active_users)
+            publish_search_cargo(data, previous_data, g.user)
             task_transitions(data, previous_data, g.user, active_users)
             validate_state(data)
             result = q('UPDATE workspace SET data=?,revision=revision+1 WHERE id=1 AND revision=?',

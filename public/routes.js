@@ -7,7 +7,10 @@ function routeDistanceText(item){
  return value===undefined||value===null||value===''?'Расчёт расстояния…':Number(value).toLocaleString('ru-RU',{maximumFractionDigits:1})+' км по дороге';
 }
 function itemRouteInfo(item){
- if(!hasSelectedCities(item))return `<small>Нужно уточнить адреса</small><button type="button" class="route-map-button" onclick="itemForm('${item.id}')">Уточнить адреса</button>`;
+ if(!hasSelectedCities(item)){
+  const distance=item.distanceKm===''||item.distanceKm==null?'':`<small class="route-distance">${Number(item.distanceKm).toLocaleString('ru-RU',{maximumFractionDigits:1})} км</small>`;
+  return `${distance}<small>Нужно уточнить адреса</small><button type="button" class="route-map-button" onclick="itemForm('${item.id}')">Уточнить адреса</button>`;
+ }
  const error=routeErrors.get(routeKey(item));
  return `<small class="route-distance">${esc(error?'Не удалось рассчитать':routeDistanceText(item))}</small><button type="button" class="route-map-button" onclick="showItemRoute('${item.id}')">Карта</button>${error?` <button type="button" class="route-map-button" onclick="retryItemRoute('${item.id}')">Повторить расчёт</button>`:''}`;
 }
@@ -35,11 +38,12 @@ function formRoute(form){return {from:form.elements.from.value,to:form.elements.
 function prepareRouteForm(item={}){
  const form=$('#modal form');if(!form)return;
  clearTimeout(routeFormTimer);routeFormTicket++;
- form.elements.distanceKm.readOnly=true;form.elements.distanceKm.value='';
+ form.elements.distanceKm.readOnly=true;
  form.querySelector('#routeEstimateStatus').setAttribute('role','status');
  for(const name of ['from','to'])setupCityPicker(form,name,item[name+'Location']||'');
- form.dataset.routeKey='';
- if(hasSelectedCities(formRoute(form)))calculateFormRoute(form);
+ form.dataset.routeKey=form.elements.distanceKm.value?routeKey(formRoute(form)):'';
+ if(hasSelectedCities(formRoute(form))&&!form.dataset.routeKey)calculateFormRoute(form);
+ else if(form.dataset.routeKey)form.querySelector('#routeEstimateStatus').textContent='Сохранённое расстояние по маршруту.';
  else form.querySelector('#routeEstimateStatus').textContent='Выбери адреса из подсказок для расчёта расстояния или введи их вручную.';
 }
 function setupCityPicker(form,name,token){
@@ -57,7 +61,7 @@ function setupCityPicker(form,name,token){
  },()=>{hidden.value='';reset();},true);
 }
 
-function setupAddressPicker(form,name,onChoose=()=>{},onEdit=()=>{},cityFallback=false){
+function setupAddressPicker(form,name,onChoose=()=>{},onEdit=()=>{},cityFallback=false,matchExact=false){
  const input=form.elements.namedItem(name),label=input.parentElement;
  label.classList.add('city-picker');
  const list=document.createElement('div');list.id='address-list-'+name;list.className='city-options';list.setAttribute('role','listbox');list.hidden=true;label.append(list);
@@ -80,6 +84,11 @@ function setupAddressPicker(form,name,onChoose=()=>{},onEdit=()=>{},cityFallback
    }
    if(version!==ticket||input.value.trim()!==value||!form.isConnected||!$('#modal').open)return;
    options=result.suggestions;active=-1;list.replaceChildren();
+   if(matchExact){
+    const normalize=text=>text.trim().toLowerCase().replace(/\s+/g,' ');
+    const exact=options.filter(option=>option.token&&normalize(option.label)===normalize(value));
+    if(exact.length===1){choose(exact[0]);return;}
+   }
    if(!options.length)return message('Адреса не найдены. Уточни запрос или введи адрес вручную.');
    options.forEach((option,index)=>{const button=document.createElement('button');button.type='button';button.id=list.id+'-'+index;button.setAttribute('role','option');button.setAttribute('aria-selected','false');button.textContent=option.label;button.addEventListener('mousedown',event=>event.preventDefault());button.addEventListener('click',()=>choose(option));list.append(button)});
    const credit=document.createElement('small');credit.className='city-credit';credit.textContent=result.attribution||'DaData';list.append(credit);list.hidden=false;input.setAttribute('aria-expanded','true');

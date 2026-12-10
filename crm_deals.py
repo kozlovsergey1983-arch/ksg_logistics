@@ -2,6 +2,8 @@
 import io
 import json
 import re
+import time
+import uuid
 from collections import defaultdict
 from datetime import date, datetime
 from decimal import Decimal
@@ -50,8 +52,8 @@ def update_deals(rows, previous, user, active_users):
             row['assigneeId'] = assignee
         stage = row['status']
         if stage in FINAL_STAGES:
-            closed = row.get('closedDate') or (old or {}).get('closedDate')
             same_stage = old and (old['status'] == stage or (old['status'] in COMPLETED and stage in COMPLETED))
+            closed = row.get('closedDate') or (old.get('closedDate') if same_stage else None)
             if not closed and not same_stage:
                 closed = moscow_today.isoformat()
             if closed and parse_date(closed) > moscow_today:
@@ -73,6 +75,42 @@ def update_deals(rows, previous, user, active_users):
             abort(403, 'Удалять сделки может только администратор')
         result.extend(row for row in previous if row['id'] not in visible)
     return result
+
+
+def publish_search_cargo(data, previous, user):
+    old_deals = {row['id']: row for row in previous['deals']}
+    items = {item['id']: item for item in data['items']}
+    for deal in data['deals']:
+        old = old_deals.get(deal['id'], {})
+        if deal['status'] != 'Поиск машины' or old.get('status') == 'Поиск машины':
+            continue
+
+        cargo_id = uuid.uuid5(uuid.NAMESPACE_URL, f"ksg:deal-search-cargo:{deal['id']}").hex
+        for item_id in (deal.get('routeItem'), old.get('routeItem'), cargo_id):
+            item = items.get(item_id) if isinstance(item_id, str) else None
+            if item and item['kind'] == 'cargo' and not item.get('deletionRequested'):
+                deal['routeItem'] = item['id']
+                break
+        else:
+            addresses = [deal.get(field) for field in ('loadingAddress', 'unloadingAddress')]
+            if any(not isinstance(value, str) or not value.strip() for value in addresses):
+                abort(400, 'Укажи адреса погрузки и выгрузки для поиска машины')
+            if cargo_id in items:
+                abort(400, 'Подбери действующую заявку для поиска машины')
+            item = {
+                'id': cargo_id, 'kind': 'cargo', 'name': deal['name'],
+                'from': addresses[0].strip(), 'to': addresses[1].strip(),
+                'fromLocation': deal.get('loadingLocation', ''),
+                'toLocation': deal.get('unloadingLocation', ''),
+                'cargo': deal.get('cargo', ''), 'weight': deal.get('weight', ''),
+                'volume': deal.get('volume', ''), 'distanceKm': deal.get('distanceKm', ''),
+                'partner': deal.get('partner', ''), 'partnerInn': deal.get('partnerInn', ''),
+                'createdBy': user['name'], 'createdById': user['id'],
+                'createdByLogin': user['login'], 'createdAt': int(time.time()),
+            }
+            data['items'].append(item)
+            items[cargo_id] = item
+            deal['routeItem'] = cargo_id
 
 
 def deal_amount(row, field):
