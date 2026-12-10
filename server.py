@@ -16,6 +16,7 @@ from pathlib import Path
 
 from ai_logistics import AI_SCHEMA, register_ai_logistics
 from crm_diadoc import DIADOC_SCHEMA, environment_settings, register_diadoc
+from crm_leads import LEAD_PATH, LEAD_SCHEMA, register_leads
 from crm_deals import FINAL_STAGES, register_deal_reports, update_deals, visible_deals
 from crm_contracts import CONTRACT_SCHEMA, register_contracts
 from crm_chat import CHAT_SCHEMA, register_chat
@@ -124,7 +125,7 @@ def create_app(config=None):
         with db() as q:
             if app.config['DATABASE_URL']:
                 q('SELECT pg_advisory_xact_lock(724199)')
-            for sql in SCHEMA + (AI_SCHEMA if app.config['AI_LOGISTICS_ENABLED'] else []):
+            for sql in SCHEMA + LEAD_SCHEMA + (AI_SCHEMA if app.config['AI_LOGISTICS_ENABLED'] else []):
                 q(sql)
             if not q('SELECT id FROM users LIMIT 1').fetchone():
                 password = app.config['ADMIN_PASSWORD']
@@ -153,7 +154,7 @@ def create_app(config=None):
 
     @app.before_request
     def authentication():
-        if not request.path.startswith('/api/'):
+        if not request.path.startswith('/api/') or request.path == LEAD_PATH:
             return
         if request.method not in ('GET', 'HEAD', 'OPTIONS'):
             csrf = request.headers.get('X-CSRF-Token', '')
@@ -889,37 +890,7 @@ def create_app(config=None):
                 return jsonify(bank=name, correspondentAccount=account if isinstance(account, str) else '')
         return jsonify(bank='', correspondentAccount='')
 
-    @app.post('/api/lead')
-    def submit_lead():
-        """Обработка заявок с лендинга"""
-        data = request.get_json() or {}
-        name = data.get('name', '').strip()
-        phone = data.get('phone', '').strip()
-
-        if not name or not phone:
-            return jsonify(error='Имя и телефон обязательны'), 400
-
-        try:
-            with db() as q:
-                row = q('SELECT data FROM workspace WHERE id=1').fetchone()
-                workspace_data = json.loads(row['data'])
-
-                # Создаем новую заметку из заявки
-                new_note = {
-                    'id': str(uuid.uuid4()),
-                    'text': f"🌐 Заявка с лендинга:\nИмя: {name}\nТелефон: {phone}\nОткуда: {data.get('from', 'Не указано')}\nКуда: {data.get('to', 'Не указано')}\nГруз: {data.get('cargo', 'Не указано')}",
-                    'date': time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime()),
-                    'partner': ''
-                }
-                workspace_data['notes'].insert(0, new_note)
-
-                q('UPDATE workspace SET data=?, revision=revision+1 WHERE id=1',
-                  (json.dumps(workspace_data, ensure_ascii=False),))
-        except Exception as e:
-            app.logger.error(f"Ошибка сохранения заявки с лендинга: {e}")
-            return jsonify(error='Ошибка сервера'), 500
-
-        return jsonify(ok=True)
+    register_leads(app, db, audit)
 
     return app
 
