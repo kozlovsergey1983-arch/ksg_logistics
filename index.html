@@ -877,7 +877,7 @@ const leadStatus = document.getElementById('leadFormStatus');
 let lastLeadPayload, lastLeadId, sendingLead = false;
 
 function normalizeLeadPhone(value) {
-  const match = /^(?:\+7|8)(9[0-9]{9})$/.exec(value.replace(/[\s()-]/g, ''));
+  const match = /^(?:\+?7|8)(9[0-9]{9})$/.exec(value.replace(/[\s()-]/g, ''));
   return match ? '+7' + match[1] : '';
 }
 
