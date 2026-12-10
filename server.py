@@ -224,7 +224,7 @@ def create_app(config=None):
 
     @app.get('/<filename>')
     def assets(filename):
-        if filename not in ('app.js', 'style.css', 'auth.js', 'documents.js', 'routes.js', 'crm.js', 'contracts.js', 'ai-logistics.js', 'ai-logistics.css'):
+        if filename not in ('app.js', 'style.css', 'auth.js', 'documents.js', 'routes.js', 'crm.js', 'contracts.js', 'ai-logistics.js', 'ai-logistics.css', 'leads.js'):
             abort(404)
         response = send_from_directory(ROOT / 'public', filename)
         # Кэшируем статические файлы на 1 год для ускорения повторных загрузок
