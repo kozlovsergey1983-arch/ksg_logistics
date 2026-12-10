@@ -16,6 +16,7 @@ from pathlib import Path
 
 from ai_logistics import AI_SCHEMA, register_ai_logistics
 from crm_diadoc import DIADOC_SCHEMA, environment_settings, register_diadoc
+from crm_deals import FINAL_STAGES, register_deal_reports, update_deals, visible_deals
 from crm_contracts import CONTRACT_SCHEMA, register_contracts
 from crm_chat import CHAT_SCHEMA, register_chat
 from crm_push import PUSH_SCHEMA, register_push
@@ -260,6 +261,7 @@ def create_app(config=None):
                 menu = q('SELECT data FROM workspace_menus WHERE user_id=?', (u['id'],)).fetchone()
         return jsonify(user=public_user(u) if u else None, csrf=session['csrf'],
                        menuOrder=json.loads(menu['data']) if menu else None,
+                       mobileMember=bool(u and session.get('mobile_member')),
                        aiLogistics=bool(u and app.config['AI_LOGISTICS_ENABLED'] and not session.get('mobile_member')),
                        aiWebSearch=bool(u and u['role'] in ('owner', 'admin') and app.config['APP_ENV'] == 'test'
                                         and app.config['AI_LOGISTICS_ENABLED'] and not session.get('mobile_member')),
@@ -336,9 +338,11 @@ def create_app(config=None):
         if session.get('mobile_member'):
             archived = {p['id'] for p in data['partners'] if p.get('archived')}
             calls = [c for c in data['calls'] if c.get('assigneeId') == g.user['id'] and in_call_queue(c, archived)]
-            data = {k: calls if k == 'calls' else [] for k in COLLECTIONS}
+            deals = visible_deals(data['deals'], g.user)
+            data = {k: calls if k == 'calls' else deals if k == 'deals' else [] for k in COLLECTIONS}
         elif g.user['role'] == 'member':
             data['calls'] = [c for c in data['calls'] if c.get('assigneeId') == g.user['id']]
+            data['deals'] = visible_deals(data['deals'], g.user)
         return jsonify(revision=row['revision'], data=data)
 
     def validate_state(data):
@@ -382,7 +386,7 @@ def create_app(config=None):
                 if key == 'notes' and not row.get('text'):
                     abort(400, 'Заметка не может быть пустой')
                 if key in ('items','partners','deals','calls','templates') and not row.get('name'): abort(400, 'Запись без названия')
-                if key == 'deals' and row.get('status') not in ('Новая','Поиск машины','Согласование','В пути','Документы','Закрыта'): abort(400)
+                if key == 'deals' and row.get('status') not in ('Новая','Поиск машины','Согласование','В пути','Документы') + FINAL_STAGES: abort(400)
                 if key == 'items' and (row.get('kind') not in ('cargo','truck') or not row.get('from') or not row.get('to')): abort(400)
                 if key == 'calls' and type(row.get('done',False)) is not bool: abort(400)
                 if key == 'items':
@@ -482,6 +486,7 @@ def create_app(config=None):
                         if not party or party.get('archived') or party.get('deletionRequested'):
                             abort(409, 'Выбери действующую карточку контрагента из базы')
             active_users = {u['id'] for u in q('SELECT id FROM users WHERE active=1').fetchall()}
+            data['deals'] = update_deals(data['deals'], previous_data['deals'], g.user, active_users)
             task_transitions(data, previous_data, g.user, active_users)
             validate_state(data)
             result = q('UPDATE workspace SET data=?,revision=revision+1 WHERE id=1 AND revision=?',
@@ -491,6 +496,7 @@ def create_app(config=None):
             audit(q, g.user['login'], 'Изменение базы', str(revision+1))
         if g.user['role'] == 'member':
             data['calls'] = [c for c in data['calls'] if c.get('assigneeId') == g.user['id']]
+            data['deals'] = visible_deals(data['deals'], g.user)
         return jsonify(revision=revision+1, data=data)
 
     def admin():
@@ -681,6 +687,7 @@ def create_app(config=None):
     register_chat(app, db)
     register_ai_logistics(app, db, audit)
     register_push(app, db)
+    register_deal_reports(app, db)
     register_contracts(app, db, admin, audit)
     register_diadoc(app, db, admin, audit)
     register_routes(app, db)

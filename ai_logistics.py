@@ -23,6 +23,10 @@ AI_SCHEMA = [
     '''CREATE TABLE IF NOT EXISTS logistics_search_history (
         id TEXT PRIMARY KEY, route TEXT NOT NULL, fingerprint TEXT NOT NULL,
         started BIGINT NOT NULL, terms TEXT NOT NULL, result TEXT, error TEXT)''',
+    """CREATE TABLE IF NOT EXISTS logistics_search_briefs (
+        search_id TEXT NOT NULL REFERENCES logistics_search_history(id),
+        actor TEXT NOT NULL REFERENCES users(id), conditions TEXT NOT NULL,
+        market TEXT NOT NULL, PRIMARY KEY (search_id, actor, conditions))""",
     'CREATE INDEX IF NOT EXISTS logistics_search_history_route ON logistics_search_history(route, started)',
 
     'CREATE TABLE IF NOT EXISTS logistics_web_days (day TEXT PRIMARY KEY, requests INTEGER NOT NULL)',
@@ -317,7 +321,9 @@ def register_ai_logistics(app, db, audit):
     def ai_public_tariffs():
         data = route_terms(request.json)
         budget = carrier_budget(request.json, data)
-        return jsonify(tariffs=checked_tariffs(data), links=[], carrierBudget=budget)
+        tariffs = checked_tariffs(data)
+        with db() as q:
+            return jsonify(tariffs=tariffs, links=[], carrierBudget=budget, briefMarket=market(q, data))
 
     def paid_remaining(q):
         row = q('SELECT requests FROM logistics_web_days WHERE day=?', (today().isoformat(),)).fetchone()
@@ -330,12 +336,30 @@ def register_ai_logistics(app, db, audit):
         with db() as q:
             return jsonify(remaining=paid_remaining(q))
 
-    def search_history(q, route, current):
-        rows = q("""SELECT id, started, terms, result FROM logistics_search_history
-            WHERE route=? AND id<>? AND result IS NOT NULL ORDER BY started DESC, id DESC""",
-                 (route, current)).fetchall()
+    def brief_conditions(data):
+        return json.dumps([data[key] for key in ('carrierVatMode', 'carrierVatRate', 'paymentMode', 'paymentDays')])
+
+    def brief_market(q, search_id, data):
+        params = (search_id, g.user['id'], brief_conditions(data))
+        query = 'SELECT market FROM logistics_search_briefs WHERE search_id=? AND actor=? AND conditions=?'
+        saved = q(query, params).fetchone()
+        if not saved:
+            observations = market(q, data)
+            snapshot = {key: observations[key] for key in ('offer', 'completed')}
+            q('INSERT INTO logistics_search_briefs VALUES (?,?,?,?) ON CONFLICT DO NOTHING',
+              (*params, json.dumps(snapshot)))
+            saved = q(query, params).fetchone()
+        return json.loads(saved['market'])
+
+    def search_history(q, route, current, data):
+        rows = q("""SELECT h.id,h.started,h.terms,h.result,b.market FROM logistics_search_history h
+            LEFT JOIN logistics_search_briefs b ON b.search_id=h.id AND b.actor=? AND b.conditions=?
+            WHERE h.route=? AND h.id<>? AND h.result IS NOT NULL ORDER BY h.started DESC,h.id DESC""",
+                 (g.user['id'], brief_conditions(data), route, current)).fetchall()
         return [{'at': datetime.fromtimestamp(row['started'], MSK).isoformat(),
-                 'terms': json.loads(row['terms']), **json.loads(row['result'])} for row in rows]
+                 'terms': json.loads(row['terms']),
+                 'briefMarket': json.loads(row['market']) if row['market'] else None,
+                 **json.loads(row['result'])} for row in rows]
 
     @app.post('/api/ai-logistics/web-search')
     def ai_web_search():
@@ -396,7 +420,8 @@ def register_ai_logistics(app, db, audit):
                             q('UPDATE logistics_search_history SET result=? WHERE id=?', (json.dumps(saved), previous['id']))
                     return jsonify(**saved, cached=True, remaining=remaining,
                                    searchedAt=datetime.fromtimestamp(previous['started'], MSK).isoformat(),
-                                   history=search_history(q, route, previous['id']), carrierBudget=budget)
+                                   history=search_history(q, route, previous['id'], data), carrierBudget=budget,
+                                   briefMarket=brief_market(q, previous['id'], data))
                 direct = len(tariffs) >= 2
                 if not direct and not q("""INSERT INTO logistics_web_days (day, requests) VALUES (?, 1)
                          ON CONFLICT (day) DO UPDATE SET requests=logistics_web_days.requests + 1
@@ -409,7 +434,8 @@ def register_ai_logistics(app, db, audit):
                     result = {'links': [], 'tariffs': tariffs, 'direct': True}
                     q('UPDATE logistics_search_history SET result=? WHERE id=?', (json.dumps(result), attempt))
                     return jsonify(**result, carrierBudget=budget, searchedAt=now.isoformat(),
-                                   history=search_history(q, route, attempt), remaining=paid_remaining(q))
+                                   history=search_history(q, route, attempt, data), remaining=paid_remaining(q),
+                                   briefMarket=brief_market(q, attempt, data))
         elif not replay:
             with db() as q:
                 if not q("""INSERT INTO logistics_web_trials
@@ -444,7 +470,8 @@ def register_ai_logistics(app, db, audit):
             with db() as q:
                 q('UPDATE logistics_search_history SET result=? WHERE id=?', (json.dumps(result), attempt))
                 return jsonify(**result, carrierBudget=budget, searchedAt=now.isoformat(),
-                               history=search_history(q, route, attempt), remaining=paid_remaining(q))
+                               history=search_history(q, route, attempt, data), remaining=paid_remaining(q),
+                                   briefMarket=brief_market(q, attempt, data))
         return jsonify(**result, replay=replay, carrierBudget=budget)
 
     @app.post('/api/ai-logistics/observations')
@@ -494,6 +521,7 @@ def register_ai_logistics(app, db, audit):
             workspace['deals'].append({
                 'id': deal_id, 'name': name, 'loadingAddress': data['from'], 'unloadingAddress': data['to'],
                 'client': data['client'], 'carrier': data['carrier'], 'status': 'Новая', 'details': details,
+                'assigneeId': g.user['id'],
             })
             if not q('UPDATE workspace SET data=?,revision=revision+1 WHERE id=1 AND revision=?',
                      (json.dumps(workspace, ensure_ascii=False), row['revision'])).rowcount:

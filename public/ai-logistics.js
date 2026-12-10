@@ -14,8 +14,8 @@ function logisticsSelect(name, title, choices){
  return `<label>${title}<select name="${name}">${Object.entries(choices).map(([value,label]) =>
   `<option value="${esc(value)}">${esc(label)}</option>`).join('')}</select></label>`;
 }
-function logisticsNumber(name,title,min=0,max=1000000000){
- return `<label>${title}<input name="${name}" type="number" step="0.01" min="${min}" max="${max}" required></label>`;
+function logisticsNumber(name,title,min=0,max=1000000000,required=true){
+ return `<label>${title}<input name="${name}" type="number" step="0.01" min="${min}" max="${max}" ${required?'required':''}></label>`;
 }
 function logisticsVat(prefix){
  return logisticsSelect(prefix+'VatMode','НДС',logisticsVatModes)+logisticsNumber(prefix+'VatRate','Ставка НДС, %',0,100);
@@ -295,12 +295,10 @@ function enableLogisticsRateSearch(form){
   button.disabled=true;
   webResults.textContent='Ищем опубликованные тарифы…';
   try{
-   const observations=api('/ai-logistics/suggest','POST',route).catch(()=>null);
    const result=button===publicButton
     ?await api('/ai-logistics/public-tariffs','POST',{...route,...terms})
     :await api('/ai-logistics/web-search','POST',{...route,...terms,confirmed:true,...(key?{trialKey:key}:button===webButton?{replay:true}:{})});
    if(button===paidButton)updateQuota(result.remaining);
-   const suggestions=await observations;
    if(!isCurrent())return;
    const prices=result.tariffs.map(row=>Number(row.amount));
    const spread=prices.length>=2?Math.max(...prices)/Math.min(...prices):0;
@@ -310,12 +308,13 @@ function enableLogisticsRateSearch(form){
    const earlier=result.history?.length?`<details><summary>Ранее по этому маршруту · ${result.history.length}</summary>
     ${result.history.map(search=>`<section class="ai-search-history"><strong>${searchTime(search.at)} МСК</strong>
     <p>${esc(search.terms.body)} · ${esc(Number(search.terms.weight))} т</p>
+    ${search.briefMarket?renderRouteBrief(search,search.terms,search.briefMarket):''}
     ${search.tariffs.length?`<ul>${search.tariffs.map(row=>`<li><a href="${esc(row.url)}" target="_blank" rel="noopener noreferrer">${esc(row.origin)} ↗</a>
        · ${row.minimum?'от ':''}${logisticsMoney(row.amount)}${row.checkedAt?` · проверено ${searchTime(row.checkedAt)} МСК`:''}</li>`).join('')}</ul>`:'<p>Подходящих цен в тот раз не нашлось.</p>'}
     ${search.links.length?`<details><summary>Ссылки из выдачи</summary><ul>${search.links.map(link=>
      `<li><a href="${esc(link.url)}" target="_blank" rel="noopener noreferrer">${esc(link.title)} ↗</a></li>`).join('')}</ul></details>`:''}
     </section>`).join('')}</details>`:'';
-   webResults.innerHTML=`<section class="ai-web-tariffs">${renderRouteBrief(result,route,suggestions?.market)}${budget?`<div>
+   webResults.innerHTML=`<section class="ai-web-tariffs">${renderRouteBrief(result,route,result.briefMarket)}${budget?`<div>
     <strong>${Number(budget.target)>0?`Бюджет по заявке · до ${logisticsMoney(budget.target)}`:'При этих условиях нет бюджета на машину с целевой прибылью'}</strong>
     <small>Расчётный ориентир на весь рейс с учётом НДС перевозчика. Цель — прибыль 10% выручки без НДС после расходов и оценочного АУСН.</small>
     <small>Предел без убытка: ${logisticsMoney(budget.ceiling)}</small></div>`:
@@ -332,7 +331,26 @@ function enableLogisticsRateSearch(form){
        `<button type="button" data-web-quote="${index}">Примерить к расчёту</button>`}</div>`).join('')||
      '<p>Для этих параметров опубликованных цен за рейс не найдено.</p>'}
     ${result.tariffs.length===1?'<p>Найдена одна опубликованная цена за рейс.</p>':''}
-    ${renderCarrierSources(result)}${earlier}</section>`;
+    ${renderCarrierSources(result)}
+    <details><summary>Посчитать по времени и пробегу</summary>
+     <div data-trip-tariff><div class="formgrid">
+      ${logisticsNumber('trip_base','Цена за смену, ₽',0,1000000000,false)}
+      ${logisticsNumber('trip_hours','Оплачиваемые часы сверх смены',0,1000000000,false)}
+      ${logisticsNumber('trip_hourRate','Цена часа, ₽',0,1000000000,false)}
+      ${logisticsNumber('trip_km','Оплачиваемый пробег, км',0,1000000000,false)}
+      ${logisticsNumber('trip_kmRate','Цена километра, ₽',0,1000000000,false)}
+      ${logisticsNumber('trip_extras','Доплаты, ₽',0,1000000000,false)}
+     </div><button type="button">Рассчитать тариф</button><output aria-live="polite"></output>
+     <p>Укажи оплачиваемый пробег с учётом обратного пути, если перевозчик его выставляет.</p></div>
+    </details>${earlier}</section>`;
+   const tariff=webResults.querySelector('[data-trip-tariff]');
+   tariff.querySelector('button').onclick=()=>{
+    const fields=[...tariff.querySelectorAll('input')];
+    if(!fields.every(field=>field.reportValidity()))return;
+    const [base,hours,hourRate,km,kmRate,extras]=fields.map(field=>Number(field.value||0));
+    tariff.querySelector('output').textContent=
+     ` ${logisticsMoney(base)} + ${hours} ч × ${logisticsMoney(hourRate)} + ${km} км × ${logisticsMoney(kmRate)} + ${logisticsMoney(extras)} = ${logisticsMoney(base+hours*hourRate+km*kmRate+extras)}`;
+   };
    for(const button of webResults.querySelectorAll('[data-web-quote]')){
     button.addEventListener('click',()=>{
      const rate=result.tariffs[Number(button.dataset.webQuote)];

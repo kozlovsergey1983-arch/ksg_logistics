@@ -15,6 +15,7 @@ from docx import Document
 from flask import abort, g, jsonify, request, send_file, session
 from lxml import etree
 
+from crm_deals import visible_deals
 from crm_workspace import MOSCOW
 
 CONTRACT_SCHEMA = [
@@ -179,6 +180,10 @@ def register_contracts(app, db, admin, audit):
             audit(q, g.user['login'], 'Загрузка шаблона договора', name)
         return jsonify(id=tid), 201
 
+    def member_deal_ids(q):
+        workspace = json.loads(q('SELECT data FROM workspace WHERE id=1').fetchone()['data'])
+        return {row['id'] for row in visible_deals(workspace['deals'], g.user)}
+
     @app.get('/api/contracts')
     def registry():
         partner, deal = request.args.get('partner', ''), request.args.get('deal', '')
@@ -187,6 +192,9 @@ def register_contracts(app, db, admin, audit):
                          FROM contracts c LEFT JOIN diadoc_delivery d ON d.contract_id=c.id
                          WHERE (?='' OR c.partner=?) AND (?='' OR c.deal=?) ORDER BY c.created DESC, c.number DESC""",
                      (partner, partner, deal, deal)).fetchall()
+            if g.user['role'] == 'member':
+                allowed = member_deal_ids(q)
+                rows = [row for row in rows if not row['deal'] or row['deal'] in allowed]
         result = []
         for row in rows:
             contract = dict(row, snapshot=json.loads(row['snapshot']))
@@ -221,7 +229,7 @@ def register_contracts(app, db, admin, audit):
                 if party_id and (not party or party.get('archived') or party.get('deletionRequested')):
                     abort(409, f'{label}: выбери действующую карточку контрагента')
                 additional_parties.append((prefix, label, party))
-            linked_deal = next((d for d in workspace['deals'] if d['id'] == deal), None)
+            linked_deal = next((d for d in visible_deals(workspace['deals'], g.user) if d['id'] == deal), None)
             if not tpl or not counterparty or (deal and not linked_deal):
                 abort(404, 'Шаблон, контрагент или сделка не найдены')
             if counterparty.get('archived') or counterparty.get('deletionRequested'):
@@ -274,8 +282,10 @@ def register_contracts(app, db, admin, audit):
         if format not in ('docx', 'pdf'):
             abort(404)
         with db() as q:
-            row = q('SELECT number,content FROM contracts WHERE id=?', (cid,)).fetchone()
+            row = q('SELECT number,content,deal FROM contracts WHERE id=?', (cid,)).fetchone()
             if not row:
+                abort(404)
+            if g.user['role'] == 'member' and row['deal'] and row['deal'] not in member_deal_ids(q):
                 abort(404)
             cached = q('SELECT content FROM contract_pdfs WHERE id=?', (cid,)).fetchone() if format == 'pdf' else None
         content = bytes(row['content'])

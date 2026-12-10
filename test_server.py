@@ -65,6 +65,40 @@ class CRMTest(unittest.TestCase):
         restarted=create_app(self.config).test_client()
         self.login(restarted,'admin','owner-changed-test-password')
         self.assertEqual(restarted.get('/api/state').json['revision'],1)
+    def test_deal_report_and_visibility(self):
+        import io
+        from openpyxl import load_workbook
+        member, member_id = self.ready_member()
+        owner_id = self.owner.get('/api/session').json['user']['id']
+        state = self.owner.get('/api/state').json
+        state['data']['deals'] = [
+            dict(id='own', name='=Ставка', status='Выполнена', assigneeId=member_id,
+                 closedDate='2025-01-02', client=11000, carrier=8000),
+            dict(id='other', name='Чужой рейс', status='Выполнена', assigneeId=owner_id,
+                 closedDate='2025-01-03', client=20000, carrier=12000),
+            dict(id='cancelled', name='Отмена', status='Не состоялась', assigneeId=member_id,
+                 cancelReason='Заказчик отменил', closedDate='2025-01-04', client=4000, carrier=3000),
+        ]
+        self.assertEqual(self.write(self.owner, state).status_code, 200)
+        own = member.get('/api/state').json
+        self.assertEqual([row['id'] for row in own['data']['deals']], ['own', 'cancelled'])
+        mobile = self.app.test_client()
+        self.login(mobile, 'mobile:worker', 'worker-changed-test-password')
+        self.assertEqual(mobile.get('/api/state').json['data']['deals'], own['data']['deals'])
+        own['data']['deals'].append(state['data']['deals'][1])
+        self.assertEqual(self.write(member, own).status_code, 403)
+        own['data']['deals'].pop()
+        self.assertEqual(self.write(member, own).status_code, 200)
+        suffix = '?mode=month&period=2025-01'
+        path = '/api/deals/report'
+        self.assertEqual(member.get(path + suffix).json['summary']['count'], 1)
+        self.assertEqual(self.owner.get(path + suffix).json['summary']['spread'], '11000')
+        self.assertEqual(member.get(path + suffix + '&assignee=' + owner_id).status_code, 403)
+        book = load_workbook(io.BytesIO(member.get(path + '.xlsx' + suffix).data))
+        self.assertEqual(book.active['B2'].value, '=Ставка')
+        self.assertEqual(book.active['B2'].data_type, 's')
+        self.assertEqual(book.active.max_row, 3)
+
     def test_import_validation(self):
         state=self.owner.get('/api/state').json
         state['data']['notes']=[dict(id="');alert(1)//",text='bad',date='',partner='')]

@@ -51,7 +51,8 @@ def update_deals(rows, previous, user, active_users):
         stage = row['status']
         if stage in FINAL_STAGES:
             closed = row.get('closedDate') or (old or {}).get('closedDate')
-            if not closed and (old is None or old['status'] != stage):
+            same_stage = old and (old['status'] == stage or (old['status'] in COMPLETED and stage in COMPLETED))
+            if not closed and not same_stage:
                 closed = moscow_today.isoformat()
             if closed and parse_date(closed) > moscow_today:
                 abort(400, 'Дата завершения не может быть в будущем')
@@ -75,7 +76,8 @@ def update_deals(rows, previous, user, active_users):
 
 
 def deal_amount(row, field):
-    return Decimal(str(row.get(field) or 0))
+    value = row.get(field) or 0
+    return Decimal(int(value) if isinstance(value, bool) else str(value))
 
 
 def totals(rows):
