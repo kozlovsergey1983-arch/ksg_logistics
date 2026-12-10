@@ -780,8 +780,8 @@ function renderDeals(root) {
  root.innerHTML=heading('Сделки','От заявки до завершения перевозки',readOnly?'':addbtn('Новая сделка','dealForm()'))+
   `<div class="deals-layout"><div class="board">${stages.map(stage=>{
    const deals=visible.filter(d=>(d.status==='Закрыта'?'Выполнена':d.status)===stage);
-   return `<section class="column ${stage==='Выполнена'?'deal-completed':stage==='Не состоялась'?'deal-cancelled':''}">
-    <b>${stage} <span class="badge gray">${deals.length}</span></b>${deals.map(d=>`<div class="card">
+   return `<section data-stage="${stage}" class="column ${stage==='Выполнена'?'deal-completed':stage==='Не состоялась'?'deal-cancelled':''}">
+    <b>${stage} <span class="badge gray">${deals.length}</span></b>${deals.map(d=>`<div class="card" ${readOnly?'':`draggable="true" data-deal-id="${d.id}"`}>
     <strong>${esc(d.name)}</strong><p>${esc(d.partner)}${d.carrierCompany?`<br>Перевозчик: ${esc(d.carrierCompany)}`:''}</p>
     <small>Заказчик: ${money(d.client)}<br>Перевозчик: ${money(d.carrier)}</small>
     <p>Разница ставок: ${money(d.client-d.carrier)}</p>
@@ -791,7 +791,60 @@ function renderDeals(root) {
     ${options(stages.map(name=>[name,name]),stage)}</select>
     <button onclick="dealForm('${d.id}')">Подробнее</button>`}</div>`).join('')}</section>`;
   }).join('')}</div><section class="panel deal-report" id="dealReport"></section></div>`;
+ if(!readOnly)enableDealDragging(root.querySelector('.board'));
  loadDealReport();
+}
+
+function enableDealDragging(board){
+ let card, target, step=0, frame=0;
+ const highlight=column=>{
+  if(target===column)return;
+  target?.classList.remove('deal-drop-target');
+  target=column;
+  target?.classList.add('deal-drop-target');
+ };
+ const scroll=()=>{
+  if(!step){frame=0;return;}
+  board.scrollLeft+=step;
+  frame=requestAnimationFrame(scroll);
+ };
+ const clear=()=>{
+  card?.classList.remove('deal-dragging');
+  card=null;
+  highlight(null);
+  step=0;
+  cancelAnimationFrame(frame);
+  frame=0;
+ };
+ board.addEventListener('dragstart',event=>{
+  card=event.target.closest('[data-deal-id]');
+  if(!card)return;
+  event.dataTransfer.effectAllowed='move';
+  event.dataTransfer.setData('text/plain',card.dataset.dealId);
+  card.classList.add('deal-dragging');
+ });
+ board.addEventListener('dragover',event=>{
+  if(!card)return;
+  event.preventDefault();
+  const {left,right}=board.getBoundingClientRect();
+  step=event.clientX<left+42?-9:event.clientX>right-42?9:0;
+  if(step&&!frame)frame=requestAnimationFrame(scroll);
+  const column=event.target.closest('[data-stage]');
+  highlight(column===card.closest('[data-stage]')?null:column);
+  event.dataTransfer.dropEffect=target?'move':'none';
+ });
+ board.addEventListener('dragleave',event=>{
+  if(!board.contains(event.relatedTarget)){highlight(null);step=0;}
+ });
+ board.addEventListener('drop',event=>{
+  if(!card)return;
+  event.preventDefault();
+  const id=card.dataset.dealId;
+  const stage=event.target.closest('[data-stage]')?.dataset.stage;
+  clear();
+  if(stage)changeStage(id,stage);
+ });
+ board.addEventListener('dragend',clear);
 }
 
 async function loadDealReport() {
@@ -816,7 +869,7 @@ async function loadDealReport() {
    <div class="deal-totals">${[['Выполнено',summary.count],['Заказчики',money(summary.client)],
    ['Перевозчики',money(summary.carrier)],['Разница ставок',money(summary.spread)]].map(([label,value])=>
     `<div><small>${label}</small><strong>${value}</strong></div>`).join('')}</div>
-   ${undated?`<p>Без даты завершения: ${undated}. Укажи даты в карточках, чтобы включить их в отчёт.</p>`:''}
+   ${undated?`<p>Исторических сделок без даты завершения: ${undated}. В отчёт входят сделки с датой завершения.</p>`:''}
    <small>Разница ставок без учёта налогов и дополнительных расходов.</small>
    ${periods.length?`<h3>Динамика ставок за период</h3>${periods.map(row=>`<div class="deal-period"><b>${esc(row.period)} · ${row.count}</b>
     <span>Заказчики · ${money(row.client)}</span><meter min="0" max="${max}" value="${Math.max(0, Number(row.client))}"></meter>
@@ -861,9 +914,9 @@ async function dealForm(id,routeItem='',stage=''){
   Object.entries(dealNumbers).map(([name,[label]])=>{
    const required=name==='weight'&&(!id||Boolean(d.weight));
    return dealField(name,label+(required?' *':''),d[name],`inputmode="decimal" ${required?'required':''}`);
-  }).join('')+
+  }).join('')+`<p class="deal-route-status" role="status"></p>`+
   select('status','Статус',stages,stage||(d.status==='Закрыта'?'Выполнена':d.status))+owner+
-  dealField('closedDate','Дата завершения',d.closedDate,'type="date"')+dealField('cancelReason','Причина, если не состоялась',d.cancelReason,'maxlength="500"')+field('details','Условия оплаты, НДС, документы',d.details)+
+  dealField('cancelReason','Причина, если не состоялась *',d.cancelReason,'maxlength="500"')+field('details','Условия оплаты, НДС, документы',d.details)+
   (id?`<button type="button" onclick="contractRegister('deals','${id}')">Договоры сделки</button>`:''),
   `saveDeal(this,'${id||''}')`);
  const editor=$('#modal form');
@@ -872,12 +925,13 @@ async function dealForm(id,routeItem='',stage=''){
   if(event.target.getAttribute('aria-invalid')==='true')dealFieldError(event.target,'');
  });
  editor.elements.status.addEventListener('change',()=>{
-  editor.elements.cancelReason.required=editor.elements.status.value==='Не состоялась';
-  dealFieldError(editor.elements.cancelReason,'');
-  dealFieldError(editor.elements.closedDate,'');
+  const reason=editor.elements.cancelReason;
+  reason.required=editor.elements.status.value==='Не состоялась';
+  reason.parentElement.classList.toggle('deal-field-hidden',!reason.required);
+  dealFieldError(reason,'');
  });
  editor.elements.status.dispatchEvent(new Event('change'));
- prepareTransferAddresses(editor);
+ prepareDealRoute(editor,d);
  editor.elements.routeItem.addEventListener('change',()=>transferRouteItem(editor,id));
  if(routeItem)transferRouteItem(editor,id);
 }
@@ -885,9 +939,11 @@ async function dealForm(id,routeItem='',stage=''){
 function transferRouteItem(editor,dealId){
  const item=db.items.find(item=>item.id===editor.elements.routeItem.value);
  if(!item)return;
- for(const [name,value] of Object.entries({loadingAddress:item.from,unloadingAddress:item.to})){
-  editor.elements[name].value=value||'';
+ for(const [name,value] of Object.entries({loadingAddress:item.from,unloadingAddress:item.to,
+  loadingLocation:item.fromLocation,unloadingLocation:item.toLocation,distanceKm:item.distanceKm})){
+  editor.elements[name].value=value??'';
  }
+ editor.refreshDealRoute(false);
  for(const prefix of ['partner','carrier']){
   const box=editor.querySelector(`[data-company-prefix="${prefix==='carrier'?'carrierCompany':prefix}"]`);
   if(!item[prefix+'Id']&&!item[prefix+'Inn']&&!item[prefix])continue;
@@ -896,7 +952,7 @@ function transferRouteItem(editor,dealId){
   companyChoose(box,party||{id:'',inn:item[prefix+'Inn'],name:item[prefix]});
  }
  if(!dealId){
-  for(const name of ['weight','volume','distanceKm']){
+  for(const name of ['weight','volume']){
    const input=editor.elements[name];
    if(!input.value.trim()&&item[name]!=null)input.value=item[name];
   }
@@ -908,12 +964,69 @@ function transferRouteItem(editor,dealId){
 }
 function routeAddressFields(record={},withItem=false){
  return (withItem?`<label>Заявка / машина<select name="routeItem"><option value="">Выбери заявку для подстановки адресов</option>${db.items.map(item=>`<option value="${esc(item.id)}" ${item.id===record.routeItem?'selected':''}>${esc(item.from)} → ${esc(item.to)} · ${esc(item.name)}</option>`).join('')}</select></label>`:'')+
-  field('loadingAddress','Адрес погрузки',record.loadingAddress)+field('unloadingAddress','Адрес выгрузки',record.unloadingAddress);
+  (withItem?dealField:field)('loadingAddress','Адрес погрузки',record.loadingAddress)+
+  (withItem?dealField:field)('unloadingAddress','Адрес выгрузки',record.unloadingAddress);
 }
 function prepareTransferAddresses(editor){
  for(const name of ['loadingAddress','unloadingAddress'])setupAddressPicker(editor,name);
 }
+function prepareDealRoute(form,deal){
+ const status=form.querySelector('.deal-route-status');
+ const distance=form.elements.distanceKm;
+ let generation=0;
+ const refresh=(reset)=>{
+  const ticket=++generation;
+  if(reset)distance.value='';
+  dealFieldError(distance,'');
+  const item={from:form.elements.loadingAddress.value,to:form.elements.unloadingAddress.value,
+   fromLocation:form.elements.loadingLocation.value,toLocation:form.elements.unloadingLocation.value};
+  form.pendingDealRoute=false;
+  if(!hasSelectedCities(item)){
+   status.textContent='Выбери оба адреса из подсказок для расчёта по дороге или введи километраж вручную.';
+   return;
+  }
+  if(distance.value){
+   status.textContent='';
+   return;
+  }
+  status.textContent='Рассчитываем расстояние по дороге…';
+  form.pendingDealRoute=true;
+  estimateRoute(item).then(result=>{
+   if(ticket!==generation||!form.isConnected)return;
+   distance.value=result.distanceKm;
+   status.textContent='Расстояние по дороге. Ограничения для грузовиков не учтены.';
+  }).catch(()=>{
+   if(ticket===generation&&form.isConnected)status.textContent='Маршрут не рассчитан. Уточни адреса или введи километраж вручную.';
+  }).finally(()=>{
+   if(ticket===generation)form.pendingDealRoute=false;
+  });
+ };
+ const linked=db.items.find(item=>item.id===deal.routeItem);
+ for(const [address,name,side] of [['loadingAddress','loadingLocation','from'],['unloadingAddress','unloadingLocation','to']]){
+  const hidden=document.createElement('input');
+  hidden.type='hidden';
+  hidden.name=name;
+  hidden.value=deal[name]||(linked&&linked[side]===deal[address]?linked[side+'Location']||'':'');
+  form.append(hidden);
+  const update=token=>{
+   hidden.value=token;
+   dealFieldError(form.elements[address],'');
+   refresh(true);
+  };
+  setupAddressPicker(form,address,option=>{
+   if(hidden.value!==option.token||!option.token)update(option.token);
+  },()=>update(''),true,true);
+ }
+ distance.addEventListener('input',()=>{
+  generation++;
+  form.pendingDealRoute=false;
+  status.textContent='';
+ });
+ form.refreshDealRoute=refresh;
+ refresh(false);
+}
 function saveDeal(form,id){
+ if(form.pendingDealRoute)return toast('Дождись расчёта расстояния или введи его вручную');
  const record=values(form);
  let firstError;
  const check=(name,message)=>{
@@ -933,18 +1046,40 @@ function saveDeal(form,id){
   record[name]=normalized;
  }
  const status=record.status;
- const closed=['Выполнена','Закрыта','Не состоялась'].includes(status);
- check('closedDate',closed&&form.elements.closedDate.validity.badInput?'Проверь дату завершения':
-  closed&&record.closedDate>today()?'Дата завершения не может быть в будущем':'');
+ const source=db.deals.find(deal=>deal.id===id);
+ const needsAddresses=status==='Поиск машины'&&source?.status!==status&&!linkedCargo(record.routeItem,source?.routeItem);
+ for(const [name,message] of [['loadingAddress','Укажи адрес погрузки'],['unloadingAddress','Укажи адрес выгрузки']]){
+  record[name]=record[name].trim();
+  check(name,needsAddresses&&!record[name]?message:'');
+ }
  record.cancelReason=record.cancelReason.trim();
  check('cancelReason',status==='Не состоялась'&&!record.cancelReason?'Укажи причину':'');
  if(firstError){
   firstError.focus();
   return;
  }
- put('deals',{...db.deals.find(deal=>deal.id===id),...record,id:id||uid()});
+ if(source&&dealStage(source)!==status)record.closedDate='';
+ put('deals',{...source,...record,id:id||uid()});
 }
-function changeStage(id,status){render();dealForm(id,'',status)}
+function dealStage(deal){return deal.status==='Закрыта'?'Выполнена':deal.status}
+function linkedCargo(...ids){return db.items.some(item=>ids.includes(item.id)&&item.kind==='cargo'&&!item.deletionRequested)}
+async function changeStage(id,status){
+ const deal=db.deals.find(row=>row.id===id);
+ if(!deal||!stages.includes(status)||dealStage(deal)===status)return;
+ if(busy){render();return toast('Дождись сохранения предыдущего изменения');}
+ const needsAddresses=status==='Поиск машины'&&!linkedCargo(deal.routeItem)&&
+  (!deal.loadingAddress?.trim()||!deal.unloadingAddress?.trim());
+ if(status==='Не состоялась'||needsAddresses){
+  render();
+  await dealForm(id,'',status);
+  return;
+ }
+ const next=structuredClone(db);
+ Object.assign(next.deals.find(row=>row.id===id),{status,closedDate:''});
+ const scroll=$('.board')?.scrollLeft??0;
+ if(await persist(next))toast('Статус сделки сохранён');
+ if(page==='Сделки'){render();$('.board').scrollLeft=scroll;}
+}
 
 function callRows(limit=999){let a=db.calls.filter(c=>callInQueue(c)).filter(c=>page!=='Задачи и звонки'||taskTypeFilter==='Все'||taskType(c)===taskTypeFilter).sort((a,b)=>Number(a.done)-Number(b.done)||(a.date+a.time).localeCompare(b.date+b.time)).slice(0,limit);return a.map(c=>`<div class="row"><div><span class="badge gray">${esc(taskType(c))}</span> <strong>${esc(c.name)}</strong>${c.deletionRequested?' <span class="badge amber">На удаление</span>':''}<small>${esc(c.phone)} · ${esc(c.topic)}${c.deletionRequested?' · Запрос от: '+esc(c.deletionBy||'сотрудник')+(c.deletionReason?' · '+esc(c.deletionReason):''):''}</small></div><div><span class="badge ${!c.done&&c.date<=today()?'amber':'gray'}">${c.done?'Выполнен':esc(c.date+' '+c.time)}</span> <button onclick="callForm('${c.id}')">Изменить</button> <button onclick="finishCall('${c.id}')">${c.done?'Вернуть':'✓ Готово'}</button> ${currentUser.role==='member'?(c.deletionRequested?'<button disabled>Запрос отправлен</button>':'<button onclick="requestCallDeletion(\''+c.id+'\')">Пометить на удаление</button>'):(c.deletionRequested?'<button onclick="cancelCallDeletion(\''+c.id+'\')">Снять пометку</button>':'')+'<button onclick="deleteCall(\''+c.id+'\')">Удалить</button>'}</div></div>`).join('')||'<div class="empty">Нет задач этого типа</div>'}async function finishCall(id){const next=structuredClone(db),c=next.calls.find(x=>x.id===id);c.done=!c.done;if(c.done)next.notes.unshift({id:uid(),date:new Date().toISOString(),partner:c.partner||'',text:`Задача выполнена (${taskType(c)}): ${c.name}. ${c.topic}`});await persist(next);render()}
 function templateForm(id){let t=db.templates.find(x=>x.id===id)||{};form('Редактор шаблона',field('name','Название',t.name)+select('type','Тип',['Звонок','Письмо'],t.type)+`<label style="grid-column:1/-1">Текст (замени поля в фигурных скобках)<textarea name="text" id="templateText" style="min-height:300px">${esc(t.text)}</textarea></label><button type="button" onclick="copyText()">Скопировать текст</button>`,`saveTemplate(this,'${id||''}')`)}function saveTemplate(f,id){let v=values(f);if(!v.name||!v.text)return toast('Заполни название и текст');put('templates',{...v,id:id||uid()})}async function copyText(){try{await navigator.clipboard.writeText($('#templateText').value);toast('Текст скопирован')}catch{$('#templateText').select();toast('Выделено — скопируй текст вручную')}}
