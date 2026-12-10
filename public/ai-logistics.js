@@ -144,6 +144,41 @@ function renderAiLogistics(app,item){
  loadLogisticsHistory();
 }
 
+function renderRouteBrief(result, route, market) {
+ const groups=[['Свежие ставки перевозчиков',market?.offer],['Фактические ставки из CRM',market?.completed]];
+ const evidence=groups.map(([label,group])=>{
+  if(!group?.observations?.length)return '';
+  const range=group.rangeMinor;
+  const amount=range.length===2?(range[0]===range[1]?logisticsMoney(range[0]/100):
+   `${logisticsMoney(range[0]/100)} – ${logisticsMoney(range[1]/100)}`):'Отдельные наблюдения';
+  return `<li><strong>${label} · ${amount}</strong><ul>${group.observations.slice(0,3).map(row=>
+   `<li>${esc(row.origin)} · ${logisticsMoney(row.amount_minor/100)} · ${esc(row.observation_date)}</li>`).join('')}</ul></li>`;
+ }).join('');
+ const listed=result.tariffs.filter(row=>!row.snippet);
+ const numbered=listed.length ? `${listed.length} опубликованных цен за рейс` : 'Опубликованных цен за рейс не найдено';
+ return `<div><h3>Сводка по рейсу</h3><strong>${esc(route.from)} → ${esc(route.to)} · ${esc(route.weight)} т · ${esc(route.body)}</strong>
+ ${evidence?`<ul>${evidence}</ul>`:''}<p>${numbered}</p>
+ <small>Перед заказом уточни доступность машины, НДС, время погрузки, пробег и доплаты.</small></div>`;
+}
+
+function renderCarrierSources(result) {
+ const byCompany=new Map();
+ for(const row of result.tariffs){
+  if(row.snippet)continue;
+  const company=new URL(row.url).hostname.replace(/^www\./,'');
+  if(!byCompany.has(company))byCompany.set(company,row);
+ }
+ const routeCompanies=[...byCompany.values()];
+ const remainingLinks=result.links.filter(link=>!byCompany.has(new URL(link.url).hostname.replace(/^www\./,'')));
+ if(!routeCompanies.length&&!remainingLinks.length)return '';
+ return `<div><h3>К кому обратиться за машиной</h3>
+ ${routeCompanies.length?`<strong>Перевозчики с тарифом по направлению</strong><ul>${routeCompanies.map(row=>
+  `<li><a class="link" href="${esc(row.url)}" target="_blank" rel="noopener noreferrer">${esc(row.origin)} ↗</a>
+   · ${row.minimum?'от ':''}${logisticsMoney(row.amount)} · уточнить ставку и наличие машины</li>`).join('')}</ul>`:''}
+ ${remainingLinks.length?`<details><summary>Объявления и другие источники</summary><ul>${remainingLinks.map(link=>
+  `<li><a class="link" href="${esc(link.url)}" target="_blank" rel="noopener noreferrer">${esc(link.title)} ↗</a></li>`).join('')}</ul></details>`:''}</div>`;
+}
+
 function enableLogisticsRateSearch(form){
  const fields=['from','to','weight','body','loadingDate','carrierVatMode','carrierVatRate','paymentMode','paymentDays'];
  const message=form.querySelector('[data-rate-message]');
@@ -260,10 +295,12 @@ function enableLogisticsRateSearch(form){
   button.disabled=true;
   webResults.textContent='Ищем опубликованные тарифы…';
   try{
+   const observations=api('/ai-logistics/suggest','POST',route).catch(()=>null);
    const result=button===publicButton
     ?await api('/ai-logistics/public-tariffs','POST',{...route,...terms})
     :await api('/ai-logistics/web-search','POST',{...route,...terms,confirmed:true,...(key?{trialKey:key}:button===webButton?{replay:true}:{})});
    if(button===paidButton)updateQuota(result.remaining);
+   const suggestions=await observations;
    if(!isCurrent())return;
    const prices=result.tariffs.map(row=>Number(row.amount));
    const spread=prices.length>=2?Math.max(...prices)/Math.min(...prices):0;
@@ -278,7 +315,7 @@ function enableLogisticsRateSearch(form){
     ${search.links.length?`<details><summary>Ссылки из выдачи</summary><ul>${search.links.map(link=>
      `<li><a href="${esc(link.url)}" target="_blank" rel="noopener noreferrer">${esc(link.title)} ↗</a></li>`).join('')}</ul></details>`:''}
     </section>`).join('')}</details>`:'';
-   webResults.innerHTML=`<section class="ai-web-tariffs">${budget?`<div>
+   webResults.innerHTML=`<section class="ai-web-tariffs">${renderRouteBrief(result,route,suggestions?.market)}${budget?`<div>
     <strong>${Number(budget.target)>0?`Бюджет по заявке · до ${logisticsMoney(budget.target)}`:'При этих условиях нет бюджета на машину с целевой прибылью'}</strong>
     <small>Расчётный ориентир на весь рейс с учётом НДС перевозчика. Цель — прибыль 10% выручки без НДС после расходов и оценочного АУСН.</small>
     <small>Предел без убытка: ${logisticsMoney(budget.ceiling)}</small></div>`:
@@ -295,8 +332,7 @@ function enableLogisticsRateSearch(form){
        `<button type="button" data-web-quote="${index}">Примерить к расчёту</button>`}</div>`).join('')||
      '<p>Для этих параметров опубликованных цен за рейс не найдено.</p>'}
     ${result.tariffs.length===1?'<p>Найдена одна опубликованная цена за рейс.</p>':''}
-    ${result.links.length?`<details><summary>Ссылки для ручной проверки</summary><ul>${result.links.map(link=>
-     `<li><a class="link" href="${esc(link.url)}" target="_blank" rel="noopener noreferrer">${esc(link.title)} ↗</a></li>`).join('')}</ul></details>`:''}${earlier}</section>`;
+    ${renderCarrierSources(result)}${earlier}</section>`;
    for(const button of webResults.querySelectorAll('[data-web-quote]')){
     button.addEventListener('click',()=>{
      const rate=result.tariffs[Number(button.dataset.webQuote)];
