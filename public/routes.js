@@ -117,11 +117,14 @@ async function saveRoutedItem(form,id,createDeal=false){
  const button=form.querySelector('button.primary');if(button.disabled)return;
  button.disabled=true;clearTimeout(routeFormTimer);
  try{
-  const original=values(form);if(!original.from||!original.to||!(original.name||original.partner||original.carrier))return toast('Укажи маршрут и компанию');
+  const original=values(form);
+  if(!original.from.trim()||!original.to.trim()||![original.name,original.partner,original.carrier].some(value=>value?.trim())){
+   return toast('Укажи маршрут и компанию');
+  }
   if(hasSelectedCities(original)&&form.dataset.routeKey!==routeKey(original))await calculateFormRoute(form);
   if(!form.isConnected)return;
   const v=values(form);if(form.dataset.routeKey!==routeKey(v))v.distanceKm='';
-  const saved={...db.items.find(i=>i.id===id),...v,name:v.name.trim()||v.partner.trim()||v.carrier.trim(),id:id||uid(),kind:v.kind==='Груз'?'cargo':'truck'};
+  const saved={...db.items.find(i=>i.id===id),...v,name:(v.name||'').trim()||(v.partner||'').trim()||(v.carrier||'').trim(),id:id||uid(),kind:v.kind==='Груз'?'cargo':'truck'};
   if(!saved.distanceKm&&saved.distanceKm!==0)toast('Заявка сохранится без расстояния. Для расчёта выбери адреса с координатами');
   if(await put('items',saved)&&createDeal){go('Сделки');dealForm('',saved.id);}
  }finally{button.disabled=false}

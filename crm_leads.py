@@ -51,8 +51,11 @@ def register_leads(app, db, audit):
             if not isinstance(value, str) or len(value) > limit:
                 abort(400, 'Проверь длину полей заявки')
             fields[key] = value.strip()
-        if not fields['name'] or not 7 <= len(re.sub(r'\D', '', fields['phone'])) <= 15:
-            abort(400, 'Укажи имя и действительный номер телефона')
+        if not all(fields[key] for key in ('name', 'from', 'to')):
+            abort(400, 'Укажите имя, пункт отправления и пункт назначения')
+        phone = re.sub(r'[\s()-]', '', fields['phone'])
+        if not re.fullmatch(r'(?:\+7|8)9[0-9]{9}', phone):
+            abort(400, 'Введите полный номер телефона в формате +7 (9XX) XXX-XX-XX')
         if fields['email'] and not re.fullmatch(r'[^\s@]+@[^\s@]+\.[^\s@]+', fields['email']):
             abort(400, 'Проверь адрес электронной почты')
         identifier = body.get('requestId')
