@@ -10,11 +10,21 @@ from flask import abort, g, jsonify, request
 
 LEAD_PATH = '/api/lead'
 SITE_ORIGINS = {'https://ksg-logistics.ru', 'https://www.ksg-logistics.ru'}
+LEAD_ID = r'[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}'
 LEAD_SCHEMA = [
     """CREATE TABLE IF NOT EXISTS website_leads (
         id TEXT PRIMARY KEY, created BIGINT NOT NULL, payload TEXT NOT NULL,
         assignee TEXT REFERENCES users(id), deal_id TEXT UNIQUE,
         version INTEGER NOT NULL DEFAULT 0)""",
+    """CREATE TABLE IF NOT EXISTS lead_push_preferences (
+        user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE
+    )""",
+    """CREATE TABLE IF NOT EXISTS lead_push_events (
+        lead_id TEXT NOT NULL REFERENCES website_leads(id) ON DELETE CASCADE,
+        version INTEGER NOT NULL, created BIGINT NOT NULL, recipient TEXT,
+        PRIMARY KEY (lead_id,version)
+    )""",
+    'CREATE INDEX IF NOT EXISTS lead_push_recent ON lead_push_events(created)',
     'CREATE INDEX IF NOT EXISTS website_leads_queue ON website_leads(assignee, created)',
     """CREATE TABLE IF NOT EXISTS website_lead_limits (
         bucket BIGINT NOT NULL, client TEXT NOT NULL, count INTEGER NOT NULL,
@@ -54,12 +64,12 @@ def register_leads(app, db, audit):
         if not all(fields[key] for key in ('name', 'from', 'to')):
             abort(400, 'Укажите имя, пункт отправления и пункт назначения')
         phone = re.sub(r'[\s()-]', '', fields['phone'])
-        if not re.fullmatch(r'(?:\+7|8)9[0-9]{9}', phone):
+        if not re.fullmatch(r'(?:\+?7|8)9[0-9]{9}', phone):
             abort(400, 'Введите полный номер телефона в формате +7 (9XX) XXX-XX-XX')
         if fields['email'] and not re.fullmatch(r'[^\s@]+@[^\s@]+\.[^\s@]+', fields['email']):
             abort(400, 'Проверь адрес электронной почты')
         identifier = body.get('requestId')
-        if not isinstance(identifier, str) or not re.fullmatch(r'[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}', identifier):
+        if not isinstance(identifier, str) or not re.fullmatch(LEAD_ID, identifier):
             abort(400, 'Обнови страницу и отправь заявку снова')
         now = int(time.time())
         bucket = now // 600
@@ -74,11 +84,57 @@ def register_leads(app, db, audit):
             q('DELETE FROM website_lead_limits WHERE bucket < ?', (bucket - 144,))
             inserted = q("""INSERT INTO website_leads (id,created,payload)
                 VALUES (?,?,?) ON CONFLICT(id) DO NOTHING""", (identifier, now, payload)).rowcount
-            if not inserted:
+            if inserted:
+                q('DELETE FROM lead_push_events WHERE created < ?', (now - 86400,))
+                q('INSERT INTO lead_push_events VALUES (?,?,?,?)', (identifier, 0, now, None))
+            else:
                 old = q('SELECT payload FROM website_leads WHERE id=?', (identifier,)).fetchone()
                 if old['payload'] != payload:
                     abort(409, 'Обнови страницу и отправь заявку снова')
         return jsonify(ok=True), 201 if inserted else 200
+
+    def present_lead(row):
+        payload = json.loads(row['payload'])
+        if g.user['role'] == 'member' and row['assignee'] != g.user['id']:
+            for key in ('name', 'phone', 'email'):
+                payload.pop(key, None)
+        return {**payload, 'id': row['id'], 'created': row['created'], 'assignee': row['assignee'],
+                'responsible': row['responsible'], 'dealId': row['deal_id'], 'version': row['version']}
+
+    @app.get('/api/leads/counts')
+    def lead_counts():
+        with db() as q:
+            counts = q("""SELECT COUNT(CASE WHEN assignee IS NULL AND deal_id IS NULL THEN 1 END) AS queue,
+                COUNT(CASE WHEN assignee=? AND deal_id IS NULL THEN 1 END) AS mine FROM website_leads""",
+                       (g.user['id'],)).fetchone()
+        return jsonify(counts=dict(counts))
+
+    @app.route('/api/leads/notifications', methods=['GET', 'PUT'])
+    def lead_notifications():
+        with db() as q:
+            if request.method == 'PUT':
+                enabled = request.json.get('enabled')
+                if type(enabled) is not bool:
+                    abort(400, 'Укажите, нужны ли уведомления')
+                if enabled:
+                    q('INSERT INTO lead_push_preferences VALUES (?) ON CONFLICT DO NOTHING', (g.user['id'],))
+                else:
+                    q('DELETE FROM lead_push_preferences WHERE user_id=?', (g.user['id'],))
+            return jsonify(enabled=bool(q('SELECT 1 FROM lead_push_preferences WHERE user_id=?',
+                                          (g.user['id'],)).fetchone()))
+
+    @app.get('/api/leads/<identifier>')
+    def get_lead(identifier):
+        if not re.fullmatch(LEAD_ID, identifier):
+            abort(404)
+        with db() as q:
+            row = q("""SELECT l.*,u.name AS responsible FROM website_leads l
+                LEFT JOIN users u ON u.id=l.assignee WHERE l.id=?""", (identifier,)).fetchone()
+        if not row:
+            abort(404, 'Заявка не найдена')
+        if g.user['role'] == 'member' and row['assignee'] not in (None, g.user['id']):
+            return jsonify(assigned=True, responsible=row['responsible'])
+        return jsonify(lead=present_lead(row))
 
     @app.get('/api/leads')
     def list_leads():
@@ -101,15 +157,7 @@ def register_leads(app, db, audit):
                 LEFT JOIN users u ON u.id=l.assignee WHERE {clause}
                 ORDER BY CASE WHEN l.deal_id IS NULL THEN 0 ELSE 1 END, l.created DESC, l.id DESC LIMIT 100""",
                      args).fetchall()
-        leads = []
-        for row in rows:
-            payload = json.loads(row['payload'])
-            if not admin and row['assignee'] != g.user['id']:
-                for key in ('name', 'phone', 'email'):
-                    payload.pop(key, None)
-            leads.append({**payload, 'id': row['id'], 'created': row['created'], 'assignee': row['assignee'],
-                          'responsible': row['responsible'], 'dealId': row['deal_id'], 'version': row['version']})
-        return jsonify(leads=leads, counts=dict(counts))
+        return jsonify(leads=[present_lead(row) for row in rows], counts=dict(counts))
 
     @app.patch('/api/leads/<identifier>')
     def change_lead(identifier):
@@ -159,5 +207,8 @@ def register_leads(app, db, audit):
             if not q('UPDATE website_leads SET assignee=?,version=version+1 WHERE id=? AND version=?',
                      (assignee, identifier, version)).rowcount:
                 abort(409, 'Заявка уже изменилась')
+            if action == 'assign' and assignee and assignee != lead['assignee']:
+                q('INSERT INTO lead_push_events VALUES (?,?,?,?)',
+                  (identifier, version + 1, int(time.time()), assignee))
             audit(q, g.user['login'], 'Назначение заявки', f'{identifier} · {assignee or "очередь"}')
         return jsonify(ok=True)

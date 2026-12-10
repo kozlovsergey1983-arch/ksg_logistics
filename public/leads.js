@@ -1,6 +1,42 @@
+const leadBrowserHistory=window.history;
 let viewingLeads=false;
 let leadView='queue';
 const leadDate=time=>new Date(time*1000).toLocaleString('ru-RU',{timeZone:'Europe/Moscow',dateStyle:'short',timeStyle:'short'});
+
+let leadCountRequest=0;
+function showLeadCount(count){
+ const badge=document.querySelector('#leadTabCount');
+ if(!badge)return;
+ badge.textContent=count;
+ badge.hidden=!count;
+ badge.setAttribute('aria-label', 'Без ответственного: '+count);
+}
+async function refreshLeadCount(){
+ if(!currentUser||currentUser.must_change||!$('#leadTabCount')||document.hidden)return;
+ const request=++leadCountRequest;
+ const actor=currentUser.id;
+ try{
+  const {counts}=await api('/leads/counts');
+  if(request===leadCountRequest&&currentUser?.id===actor)showLeadCount(counts.queue);
+ }catch{}
+}
+document.addEventListener('visibilitychange',refreshLeadCount);
+setInterval(refreshLeadCount,15000);
+
+async function resumeLeadNotification(){
+ const url=new URL(location.href);
+ const id=url.searchParams.get('lead');
+ if(!id||!currentUser||currentUser.must_change)return;
+ url.searchParams.delete('lead');
+ leadBrowserHistory.replaceState(null,'',url);
+ openLeadQueue('queue');
+ try{
+  const {lead,responsible,assigned}=await api('/leads/'+encodeURIComponent(id));
+  if(assigned)return toast('Заявка уже в работе'+(responsible?' · '+responsible:''));
+  openLeadQueue(lead.assignee===currentUser.id?'mine':lead.assignee?'all':'queue');
+  await openLeadCard(lead,currentUser.role!=='member');
+ }catch(error){toast(error.message)}
+}
 
 function openLeadQueue(view='queue'){
  leadView=view;
@@ -20,7 +56,7 @@ function overview(root){
    <small>${esc(c.date)} · ${esc(c.time)}${c.date<today()?' · Просрочена':''}</small></div>
    <button onclick="go('Задачи и звонки')">К задачам</button></div>`).join('')||'<p>На сегодня дел нет.</p>'}</section>`;
  const pending=$('#leadQueueCount'), mine=$('#leadMineCount');
- api('/leads?view=mine').then(({counts})=>{
+ api('/leads/counts').then(({counts})=>{
   pending.textContent=counts.queue;
   mine.textContent=counts.mine;
  }).catch(()=>{pending.textContent=mine.textContent='—'});
@@ -29,12 +65,16 @@ function overview(root){
 async function renderLeadQueue(root){
  root.innerHTML=heading('Грузы и перевозчики','Входящие заявки с сайта')+
   `<section class="panel">${cargoTabs(true)}<div class="sectionhead"><h2>Входящие заявки</h2>
-  <button onclick="render()">Обновить</button></div><div id="leadQueue">Загрузка…</div></section>`;
+  <div><button id="leadPushSettings" hidden>Уведомления</button>
+  <button onclick="render()">Обновить</button></div></div><div id="leadQueue">Загрузка…</div></section>`;
  const queue=$('#leadQueue');
  const admin=currentUser.role!=='member';
+ if(!admin)prepareLeadPushSettings($('#leadPushSettings'));
  try{
   const {leads,counts}=await api('/leads?view='+leadView);
   if(!queue.isConnected)return;
+  leadCountRequest++;
+  showLeadCount(counts.queue);
   queue.innerHTML=`<div class="chips">
    ${[['queue','Без ответственного · '+counts.queue],['mine','Мои заявки · '+counts.mine],...(admin?[['all','Все заявки']]:[])].map(([key,title])=>
     `<button aria-pressed="${key===leadView}" class="${key===leadView?'active':''}" onclick="openLeadQueue('${key}')">${title}</button>`).join('')}</div>
@@ -46,6 +86,28 @@ async function renderLeadQueue(root){
    button.onclick=()=>openLeadCard(leads[Number(button.dataset.lead)],admin);
   }
  }catch(error){if(queue.isConnected)queue.textContent=error.message}
+}
+
+async function prepareLeadPushSettings(button){
+ try{
+  let {enabled}=await api('/leads/notifications');
+  if(!button.isConnected)return;
+  const update=()=>{
+   button.textContent=enabled?'Новые заявки · уведомления вкл.':'Новые заявки · уведомления выкл.';
+   button.setAttribute('aria-pressed',String(enabled));
+  };
+  update();
+  button.hidden=false;
+  button.onclick=async()=>{
+   button.disabled=true;
+   try{
+    ({enabled}=await api('/leads/notifications','PUT',{enabled:!enabled}));
+    update();
+    if(enabled&&typeof window.enableNotifications==='function')window.enableNotifications();
+   }catch(error){toast(error.message)}
+   finally{button.disabled=false}
+  };
+ }catch{}
 }
 
 function leadRoute(lead){return [lead.from,lead.to].filter(Boolean).join(' → ')||'Маршрут не указан'}

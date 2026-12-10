@@ -112,7 +112,22 @@ public final class MainActivity extends Activity {
                 download(url, agent, disposition, mime);
             }
         });
+        if (state == null && openLeadIntent(getIntent())) return;
         if (state == null || web.restoreState(state) == null) web.loadUrl(HOME);
+    }
+
+    @Override protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent);
+        openLeadIntent(intent);
+    }
+
+    private boolean openLeadIntent(Intent intent) {
+        String id = intent == null ? null : intent.getStringExtra("leadId");
+        if (id == null || !id.matches("[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}")) return false;
+        intent.removeExtra("leadId");
+        web.loadUrl(Uri.parse(HOME).buildUpon().appendQueryParameter("lead", id).build().toString());
+        return true;
     }
 
     private static boolean isCrm(Uri uri) {
