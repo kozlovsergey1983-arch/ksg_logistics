@@ -675,6 +675,11 @@
     .crm-login { padding: 9px 10px; font-size: 12px; }
     .menu-toggle { font-size: 24px; }
   }
+  #leadForm input[aria-invalid="true"] { border-color: #b3261e; }
+  #leadForm .lead-error, #leadFormStatus { color: #b3261e; }
+  #leadFormStatus { margin: 0 0 12px; }
+  #leadFormStatus:empty { display: none; }
+  #submitBtn:disabled { opacity: .58; cursor: not-allowed; box-shadow: none; transform: none; }
 </style>
 </head>
 <body>
@@ -801,14 +806,18 @@
     <div class="form-wrapper">
       <form id="leadForm">
         <div class="form-grid">
-          <div class="form-group"><label>Ваше имя</label><input type="text" name="name" required></div>
-          <div class="form-group"><label>Телефон</label><input type="tel" name="phone" required></div>
-          <div class="form-group"><label>Email</label><input type="email" name="email"></div>
-          <div class="form-group"><label>Откуда</label><input type="text" name="from"></div>
-          <div class="form-group"><label>Куда</label><input type="text" name="to"></div>
-          <div class="form-group"><label>Тип и вес груза</label><input type="text" name="cargo"></div>
+          <div class="form-group"><label for="leadName">Ваше имя *</label><input id="leadName" type="text" name="name" autocomplete="name" maxlength="120" required></div>
+          <div class="form-group"><label for="leadPhone">Телефон *</label>
+            <input id="leadPhone" type="tel" name="phone" autocomplete="tel" maxlength="40" placeholder="+7 (9XX) XXX-XX-XX" aria-describedby="leadPhoneError" required>
+            <small id="leadPhoneError" class="lead-error" hidden>Введите полный номер в формате +7 (9XX) XXX-XX-XX.</small>
+          </div>
+          <div class="form-group"><label for="leadEmail">Email</label><input id="leadEmail" type="email" name="email" autocomplete="email" maxlength="254"></div>
+          <div class="form-group"><label for="leadFrom">Откуда *</label><input id="leadFrom" type="text" name="from" maxlength="250" required></div>
+          <div class="form-group"><label for="leadTo">Куда *</label><input id="leadTo" type="text" name="to" maxlength="250" required></div>
+          <div class="form-group"><label for="leadCargo">Тип и вес груза</label><input id="leadCargo" type="text" name="cargo" maxlength="600"></div>
         </div>
-        <button type="submit" class="btn btn-primary" id="submitBtn">Получить расчёт</button>
+        <p id="leadFormStatus" role="status"></p>
+        <button type="submit" class="btn btn-primary" id="submitBtn" disabled>Получить расчёт</button>
       </form>
     </div>
   </div>
@@ -860,22 +869,55 @@ document.addEventListener('keydown', event => {
   if (event.key === 'Escape') toggleLandingMenu(false);
 });
 
-// Обработка формы заявки с лендинга
-let lastLeadPayload, lastLeadId;
-document.getElementById('leadForm').addEventListener('submit', async function(e) {
-  e.preventDefault();
-  const btn = document.getElementById('submitBtn');
-  const originalText = btn.textContent;
+const leadForm = document.getElementById('leadForm');
+const leadButton = document.getElementById('submitBtn');
+const leadPhone = leadForm.elements.phone;
+const leadPhoneError = document.getElementById('leadPhoneError');
+const leadStatus = document.getElementById('leadFormStatus');
+let lastLeadPayload, lastLeadId, sendingLead = false;
 
-  btn.textContent = 'Отправка...';
-  btn.disabled = true;
+function normalizeLeadPhone(value) {
+  const match = /^(?:\+7|8)(9[0-9]{9})$/.exec(value.replace(/[\s()-]/g, ''));
+  return match ? '+7' + match[1] : '';
+}
 
-  const formData = new FormData(this);
-  const data = Object.fromEntries(formData.entries());
+function updateLeadForm() {
+  const phone = normalizeLeadPhone(leadPhone.value);
+  const invalidPhone = Boolean(leadPhone.value.trim() && !phone);
+  leadPhoneError.hidden = !invalidPhone;
+  if (invalidPhone) leadPhone.setAttribute('aria-invalid', 'true');
+  else leadPhone.removeAttribute('aria-invalid');
+  leadButton.disabled = sendingLead || !phone || !leadForm.checkValidity()
+    || !['name', 'from', 'to'].every(name => leadForm.elements[name].value.trim());
+}
 
+leadPhone.addEventListener('blur', () => {
+  const phone = normalizeLeadPhone(leadPhone.value);
+  if (phone) {
+    leadPhone.value = phone.replace(/^(\+7)(\d{3})(\d{3})(\d{2})(\d{2})$/, '$1 ($2) $3-$4-$5');
+  }
+  updateLeadForm();
+});
+leadForm.addEventListener('input', updateLeadForm);
+leadForm.addEventListener('change', updateLeadForm);
+window.addEventListener('pageshow', updateLeadForm);
+updateLeadForm();
+
+leadForm.addEventListener('submit', async function(event) {
+  event.preventDefault();
+  updateLeadForm();
+  if (leadButton.disabled) return;
+  sendingLead = true;
+  const originalText = leadButton.textContent;
+  leadButton.textContent = 'Отправка...';
+  leadStatus.textContent = '';
+  updateLeadForm();
+
+  const data = Object.fromEntries(new FormData(this).entries());
+  data.phone = normalizeLeadPhone(data.phone);
   try {
     const payload = JSON.stringify(data);
-    if(payload !== lastLeadPayload){
+    if (payload !== lastLeadPayload) {
       lastLeadPayload = payload;
       lastLeadId = crypto.randomUUID();
     }
@@ -890,13 +932,16 @@ document.getElementById('leadForm').addEventListener('submit', async function(e)
       this.reset();
       lastLeadPayload = lastLeadId = undefined;
     } else {
-      alert('Произошла ошибка при отправке. Пожалуйста, позвоните нам напрямую.');
+      const result = await response.json().catch(() => null);
+      leadStatus.textContent = response.status < 500 && result?.error
+        ? result.error : 'Не удалось отправить заявку. Попробуйте позже или позвоните нам.';
     }
-  } catch (error) {
-    alert('Ошибка сети. Проверьте подключение к интернету.');
+  } catch {
+    leadStatus.textContent = 'Ошибка сети. Проверьте подключение к интернету.';
   } finally {
-    btn.textContent = originalText;
-    btn.disabled = false;
+    sendingLead = false;
+    leadButton.textContent = originalText;
+    updateLeadForm();
   }
 });
 </script>
