@@ -99,6 +99,40 @@ class CRMTest(unittest.TestCase):
         self.assertEqual(book.active['B2'].data_type, 's')
         self.assertEqual(book.active.max_row, 3)
 
+    def test_website_lead_intake_claim_and_conversion(self):
+        member, member_id = self.ready_member()
+        public = self.app.test_client()
+        origin = {'Origin': 'https://ksg-logistics.ru'}
+        form = dict(requestId='01234567-aaaa-bbbb-cccc-0123456789ab', name='Клиент',
+                    phone='+7 999 111-22-33', email='lead@example.org',
+                    **{'from': 'Москва', 'to': 'Казань', 'cargo': 'Паллеты 10 т'})
+        self.assertEqual(public.post('/api/lead', json=form).status_code, 403)
+        self.assertEqual(public.options('/api/lead', headers=origin).status_code, 204)
+        self.assertEqual(public.post('/api/lead', json=form, headers=origin).status_code, 201)
+        duplicate = public.post('/api/lead', json=form, headers=origin)
+        self.assertEqual(duplicate.status_code, 200)
+        self.assertEqual(duplicate.headers.get('Access-Control-Allow-Origin'), origin['Origin'])
+        self.assertEqual(public.get('/api/leads').status_code, 401)
+        self.assertEqual(member.get('/api/leads?view=all').status_code, 403)
+        queue = member.get('/api/leads').json
+        self.assertEqual(queue['counts']['queue'], 1)
+        self.assertNotIn('phone', queue['leads'][0])
+        path = '/api/leads/' + form['requestId']
+        assigned = self.post(self.owner, path, dict(action='assign', version=0, assignee=member_id), 'PATCH')
+        self.assertEqual(assigned.status_code, 200)
+        self.assertEqual(self.post(member, path, dict(action='claim',version=0), 'PATCH').status_code, 409)
+        released = self.post(self.owner, path, dict(action='assign',version=1,assignee=None),'PATCH')
+        self.assertEqual(released.status_code, 200)
+        claim = self.post(member, path, dict(action='claim', version=2), 'PATCH')
+        self.assertEqual(claim.status_code, 200)
+        self.assertEqual(member.get('/api/leads?view=mine').json['leads'][0]['phone'], form['phone'])
+        deal = self.post(member, path, dict(action='convert', version=3), 'PATCH')
+        self.assertEqual(deal.status_code, 201)
+        self.assertEqual(self.post(member,path,dict(action='convert',version=3),'PATCH').json, deal.json)
+        rows = [row for row in member.get('/api/state').json['data']['deals'] if row['id']==deal.json['dealId']]
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0]['name'], 'Москва → Казань')
+
     def test_import_validation(self):
         state=self.owner.get('/api/state').json
         state['data']['notes']=[dict(id="');alert(1)//",text='bad',date='',partner='')]

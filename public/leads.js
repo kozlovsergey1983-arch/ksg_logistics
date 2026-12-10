@@ -1,0 +1,89 @@
+let viewingLeads=false;
+let leadView='queue';
+const leadDate=time=>new Date(time*1000).toLocaleString('ru-RU',{timeZone:'Europe/Moscow',dateStyle:'short',timeStyle:'short'});
+
+function openLeadQueue(view='queue'){
+ leadView=view;
+ page='Грузы и перевозчики';
+ viewingLeads=true;
+ render();
+}
+
+function overview(root){
+ const due=db.calls.filter(c=>!c.done&&c.date&&c.date<=today()&&callInQueue(c));
+ root.innerHTML=heading('Обзор','Заявки и задачи на сегодня')+`<div class="stats">
+  <button class="stat overview-link" onclick="openLeadQueue('queue')"><small>Без ответственного</small><strong id="leadQueueCount">…</strong></button>
+  <button class="stat overview-link" onclick="openLeadQueue('mine')"><small>Мои заявки в работе</small><strong id="leadMineCount">…</strong></button>
+  <button class="stat overview-link" onclick="go('Задачи и звонки')"><small>Задачи на сегодня</small><strong>${due.filter(c=>c.date===today()).length}</strong></button>
+  </div><section class="panel"><div class="sectionhead"><h2>Ближайшие дела</h2><button onclick="go('Календарь')">Календарь →</button></div>
+  ${due.sort((a,b)=>(a.date+a.time).localeCompare(b.date+b.time)).slice(0,5).map(c=>`<div class="row"><div><strong>${esc(c.name)}</strong>
+   <small>${esc(c.date)} · ${esc(c.time)}${c.date<today()?' · Просрочена':''}</small></div>
+   <button onclick="go('Задачи и звонки')">К задачам</button></div>`).join('')||'<p>На сегодня дел нет.</p>'}</section>`;
+ const pending=$('#leadQueueCount'), mine=$('#leadMineCount');
+ api('/leads?view=mine').then(({counts})=>{
+  pending.textContent=counts.queue;
+  mine.textContent=counts.mine;
+ }).catch(()=>{pending.textContent=mine.textContent='—'});
+}
+
+async function renderLeadQueue(root){
+ root.innerHTML=heading('Грузы и перевозчики','Входящие заявки с сайта')+
+  `<section class="panel">${cargoTabs(true)}<div class="sectionhead"><h2>Входящие заявки</h2>
+  <button onclick="render()">Обновить</button></div><div id="leadQueue">Загрузка…</div></section>`;
+ const queue=$('#leadQueue');
+ const admin=currentUser.role!=='member';
+ try{
+  const {leads,counts}=await api('/leads?view='+leadView);
+  if(!queue.isConnected)return;
+  queue.innerHTML=`<div class="chips">
+   ${[['queue','Без ответственного · '+counts.queue],['mine','Мои заявки · '+counts.mine],...(admin?[['all','Все заявки']]:[])].map(([key,title])=>
+    `<button aria-pressed="${key===leadView}" class="${key===leadView?'active':''}" onclick="openLeadQueue('${key}')">${title}</button>`).join('')}</div>
+   ${leads.map((lead,index)=>`<div class="row lead-row"><div><strong>${esc(leadRoute(lead))}</strong>
+    <small>${esc(lead.cargo||'Груз не указан')} · ${leadDate(lead.created)} МСК</small>
+    <small>${lead.dealId?'Перенесена в сделку':esc(lead.responsible||'Не назначен')}</small></div>
+    <button data-lead="${index}">Открыть →</button></div>`).join('')||'<p>В этом списке пока нет заявок.</p>'}`;
+  for(const button of queue.querySelectorAll('[data-lead]')){
+   button.onclick=()=>openLeadCard(leads[Number(button.dataset.lead)],admin);
+  }
+ }catch(error){if(queue.isConnected)queue.textContent=error.message}
+}
+
+function leadRoute(lead){return [lead.from,lead.to].filter(Boolean).join(' → ')||'Маршрут не указан'}
+
+async function openLeadCard(lead,admin){
+ let people=[];
+ if(admin&&!lead.dealId){
+  try{people=(await api('/task-assignees')).users}
+  catch(error){return toast(error.message)}
+ }
+ show(`<h2>${esc(leadRoute(lead))}</h2><p>Заявка с сайта · ${leadDate(lead.created)} МСК</p>
+  <p>${esc(lead.cargo||'Груз не указан')}</p>
+  ${lead.name?`<p>${esc(lead.name)} · ${esc(lead.phone)} ${esc(lead.email)}</p>`:'<p>Контакты откроются после взятия заявки в работу.</p>'}
+  <p>Ответственный: ${esc(lead.responsible||'не назначен')}</p>
+  ${admin&&!lead.dealId?`<label>Назначить сотрудника<select id="leadAssignee">${options([['','Вернуть в очередь'],...people.map(u=>[u.id,u.name])],lead.assignee||'')}</select></label>`:''}
+  <div class="actions">
+  ${!lead.assignee&&!lead.dealId?'<button data-lead-action="claim" class="primary">Взять в работу</button>':''}
+  ${admin&&!lead.dealId?'<button data-lead-action="assign">Назначить</button>':''}
+  ${lead.assignee&&!lead.dealId?'<button data-lead-action="convert">Создать сделку</button>':''}
+  <button onclick="closeModal()">Закрыть</button></div>`);
+ const modal=$('#modal');
+ for(const button of modal.querySelectorAll('[data-lead-action]')){
+  button.onclick=async()=>{
+   const action=button.dataset.leadAction;
+   if(action==='convert'&&!confirm('Создать сделку из этой заявки?'))return;
+   const buttons=[...modal.querySelectorAll('button')];
+   buttons.forEach(b=>b.disabled=true);
+   try{
+    await api('/leads/'+lead.id,'PATCH',{action,version:lead.version,assignee:$('#leadAssignee')?.value||null});
+    closeModal();
+    if(action==='convert'){await loadState();go('Сделки')}
+    else if(action==='claim')openLeadQueue('mine');
+    else render();
+   }catch(error){
+    toast(error.message);
+    if(error.status===409){closeModal();render()}
+    else buttons.forEach(b=>b.disabled=false);
+   }
+  };
+ }
+}
