@@ -1,0 +1,141 @@
+"""Deal ownership, close dates and period reporting."""
+import io
+import json
+import re
+from collections import defaultdict
+from datetime import date, datetime
+from decimal import Decimal
+from zoneinfo import ZoneInfo
+
+from flask import abort, g, jsonify, request, send_file
+from openpyxl import Workbook
+
+FINAL_STAGES = ('Выполнена', 'Не состоялась', 'Закрыта')
+COMPLETED = ('Выполнена', 'Закрыта')
+MOSCOW = ZoneInfo('Europe/Moscow')
+
+
+def visible_deals(rows, user):
+    if user['role'] != 'member':
+        return rows
+    return [row for row in rows if row.get('assigneeId') == user['id']]
+
+
+def parse_date(value):
+    if not isinstance(value, str) or not re.fullmatch(r'\d{4}-\d{2}-\d{2}', value):
+        abort(400, 'Проверь дату завершения сделки')
+    try:
+        return date.fromisoformat(value)
+    except ValueError:
+        abort(400, 'Проверь дату завершения сделки')
+
+
+def update_deals(rows, previous, user, active_users):
+    old_rows = {row['id']: row for row in previous}
+    visible = {row['id'] for row in visible_deals(previous, user)}
+    member = user['role'] == 'member'
+    result = []
+    moscow_today = datetime.now(MOSCOW).date()
+    for row in rows:
+        old = old_rows.get(row['id'])
+        if member and old is not None and row['id'] not in visible:
+            abort(403, 'Можно менять только свои сделки')
+        if member:
+            row['assigneeId'] = user['id']
+        else:
+            assignee = row.get('assigneeId', old.get('assigneeId', '') if old else user['id'])
+            if not isinstance(assignee, str) or (assignee and assignee not in active_users
+                    and (not old or assignee != old.get('assigneeId'))):
+                abort(400, 'Выбери ответственного сотрудника')
+            row['assigneeId'] = assignee
+        stage = row['status']
+        if stage in FINAL_STAGES:
+            closed = row.get('closedDate') or (old or {}).get('closedDate')
+            if not closed and (old is None or old['status'] != stage):
+                closed = moscow_today.isoformat()
+            if closed and parse_date(closed) > moscow_today:
+                abort(400, 'Дата завершения не может быть в будущем')
+            if closed:
+                row['closedDate'] = closed
+        else:
+            row.pop('closedDate', None)
+        if stage == 'Не состоялась':
+            reason = row.get('cancelReason', '')
+            if not isinstance(reason, str) or not 1 <= len(reason.strip()) <= 500:
+                abort(400, 'Укажи причину несостоявшейся сделки')
+            row['cancelReason'] = reason.strip()
+        else:
+            row.pop('cancelReason', None)
+        result.append(row)
+    if member:
+        if visible - {row['id'] for row in rows}:
+            abort(403, 'Удалять сделки может только администратор')
+        result.extend(row for row in previous if row['id'] not in visible)
+    return result
+
+
+def deal_amount(row, field):
+    return Decimal(str(row.get(field) or 0))
+
+
+def totals(rows):
+    customer = sum((deal_amount(row, 'client') for row in rows), Decimal(0))
+    carrier = sum((deal_amount(row, 'carrier') for row in rows), Decimal(0))
+    return {'count': len(rows), 'client': str(customer), 'carrier': str(carrier),
+            'spread': str(customer - carrier)}
+
+
+def register_deal_reports(app, db):
+    @app.get('/api/deals/report')
+    @app.get('/api/deals/report.xlsx')
+    def deal_report():
+        current = datetime.now(MOSCOW).date()
+        mode = request.args.get('mode', 'month')
+        period = request.args.get('period', current.isoformat()[:7] if mode == 'month' else str(current.year))
+        assignee = request.args.get('assignee', '')
+        if mode not in ('month', 'year') or not re.fullmatch(
+                r'\d{4}-(?:0[1-9]|1[0-2])' if mode == 'month' else r'\d{4}', period):
+            abort(400, 'Проверь период отчёта')
+        if g.user['role'] == 'member' and assignee and assignee != g.user['id']:
+            abort(403)
+        with db() as q:
+            workspace = json.loads(q('SELECT data FROM workspace WHERE id=1').fetchone()['data'])
+            people = ({u['id']: u['name'] for u in q('SELECT id,name FROM users').fetchall()}
+                      if g.user['role'] != 'member' else {g.user['id']: g.user['name']})
+        completed = [row for row in visible_deals(workspace['deals'], g.user)
+                     if row['status'] in COMPLETED and (not assignee or row.get('assigneeId') == assignee)]
+        groups = defaultdict(list)
+        selected = []
+        undated = 0
+        for row in completed:
+            closed = row.get('closedDate')
+            if not closed:
+                undated += 1
+                continue
+            groups[closed[:len(period)]].append(row)
+            if closed.startswith(period):
+                selected.append(row)
+        summary = totals(selected)
+        if not request.path.endswith('.xlsx'):
+            return jsonify(summary=summary, periods=[{'period': key, **totals(groups[key])}
+                                                     for key in sorted(groups)[-12:]],
+                           staff=[{'id': key, 'name': name} for key, name in people.items()], undated=undated)
+        book = Workbook()
+        sheet = book.active
+        sheet.title = 'Выполненные сделки'
+        sheet.append(['Дата завершения', 'Маршрут', 'Ответственный', 'Заказчик', 'Перевозчик',
+                      'Ставка заказчика', 'Ставка перевозчика', 'Разница ставок'])
+        for row in sorted(selected, key=lambda deal: deal['closedDate'], reverse=True):
+            client, carrier = deal_amount(row, 'client'), deal_amount(row, 'carrier')
+            sheet.append([row['closedDate'], row['name'], people.get(row.get('assigneeId'), ''),
+                          row.get('partner', ''), row.get('carrierCompany', ''), client, carrier, client-carrier])
+            for cell in sheet[sheet.max_row][:5]:
+                cell.data_type = 's'
+        sheet.append(['Итого', '', '', '', '', Decimal(summary['client']),
+                      Decimal(summary['carrier']), Decimal(summary['spread'])])
+        sheet.freeze_panes = 'A2'
+        out = io.BytesIO()
+        book.save(out)
+        out.seek(0)
+        return send_file(out, as_attachment=True, download_name=f'deals-{period}.xlsx',
+                         mimetype='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
