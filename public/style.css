@@ -159,3 +159,17 @@ dialog:has(.route-viewer){width:1100px;max-width:95vw}.route-map{width:100%;heig
 
 .overview-link{text-align:left;width:100%;cursor:pointer;color:inherit}
 .lead-row{gap:12px;flex-wrap:wrap}
+
+#modal .deal-field-error:not([hidden]) {
+ display: block;
+ margin-top: 5px;
+ color: #a4262c;
+}
+#modal input[aria-invalid="true"] {
+ border-color: #b52e35;
+ background: #fff6f6;
+}
+#modal input[aria-invalid="true"]:focus {
+ outline: 2px solid #b52e35;
+ outline-offset: 1px;
+}

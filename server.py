@@ -370,7 +370,7 @@ def create_app(config=None):
                 for field in text_fields:
                     if not isinstance(row.get(field,''),str): abort(400, 'Текстовое поле имеет неверный формат')
                     row.setdefault(field, '')
-                numeric_fields = {'items': ['weight','rate','volume','distanceKm'], 'deals': ['client','carrier']}.get(key, [])
+                numeric_fields = {'items': ['weight','rate','volume','distanceKm'], 'deals': ['client','carrier','weight','volume','distanceKm']}.get(key, [])
                 for field in numeric_fields:
                     try:
                         number = float(row.get(field) or 0)
