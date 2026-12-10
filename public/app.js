@@ -825,6 +825,25 @@ async function loadDealReport() {
  }catch(error){if(panel.isConnected)panel.textContent=error.message}
 }
 
+const dealNumbers={
+ weight:['Вес, т','Укажи вес груза'],
+ volume:['Объём, м³',''],
+ distanceKm:['Расстояние, км',''],
+ client:['Ставка клиента, ₽',''],
+ carrier:['Ставка перевозчика, ₽','']
+};
+function dealField(name,label,value,attributes=''){
+ return `<label>${label}<input name="${name}" value="${esc(value)}" ${attributes}
+  aria-describedby="deal-error-${name}"><small class="deal-field-error" id="deal-error-${name}" hidden></small></label>`;
+}
+function dealFieldError(input,message){
+ const hint=input.nextElementSibling;
+ hint.textContent=message;
+ hint.hidden=!message;
+ if(message)input.setAttribute('aria-invalid','true');
+ else input.removeAttribute('aria-invalid');
+}
+
 async function dealForm(id,routeItem='',stage=''){
  const d=db.deals.find(deal=>deal.id===id)||{routeItem};
  let owner='';
@@ -837,14 +856,27 @@ async function dealForm(id,routeItem='',stage=''){
    owner=`<label>Ответственный<select name="assigneeId">${options([['','Не назначен'],...people],selected)}</select></label>`;
   }catch(error){return toast(error.message)}
  }
- form('Сделка',field('name','Маршрут / название',d.name)+companyFields(d,'partner','Грузоотправитель')+
+ form('Сделка',dealField('name','Маршрут / название *',d.name,'required')+companyFields(d,'partner','Грузоотправитель')+
   companyFields(d,'carrierCompany','Перевозчик')+routeAddressFields(d,true)+field('cargo','Груз',d.cargo)+
-  field('client','Ставка клиента, ₽',d.client)+field('carrier','Ставка перевозчика, ₽',d.carrier)+
+  Object.entries(dealNumbers).map(([name,[label]])=>{
+   const required=name==='weight'&&(!id||Boolean(d.weight));
+   return dealField(name,label+(required?' *':''),d[name],`inputmode="decimal" ${required?'required':''}`);
+  }).join('')+
   select('status','Статус',stages,stage||(d.status==='Закрыта'?'Выполнена':d.status))+owner+
-  field('closedDate','Дата завершения',d.closedDate,'date')+field('cancelReason','Причина, если не состоялась',d.cancelReason)+field('details','Условия оплаты, НДС, документы',d.details)+
+  dealField('closedDate','Дата завершения',d.closedDate,'type="date"')+dealField('cancelReason','Причина, если не состоялась',d.cancelReason,'maxlength="500"')+field('details','Условия оплаты, НДС, документы',d.details)+
   (id?`<button type="button" onclick="contractRegister('deals','${id}')">Договоры сделки</button>`:''),
   `saveDeal(this,'${id||''}')`);
  const editor=$('#modal form');
+ editor.noValidate=true;
+ editor.addEventListener('input',event=>{
+  if(event.target.getAttribute('aria-invalid')==='true')dealFieldError(event.target,'');
+ });
+ editor.elements.status.addEventListener('change',()=>{
+  editor.elements.cancelReason.required=editor.elements.status.value==='Не состоялась';
+  dealFieldError(editor.elements.cancelReason,'');
+  dealFieldError(editor.elements.closedDate,'');
+ });
+ editor.elements.status.dispatchEvent(new Event('change'));
  prepareTransferAddresses(editor);
  editor.elements.routeItem.addEventListener('change',()=>transferRouteItem(editor,id));
  if(routeItem)transferRouteItem(editor,id);
@@ -864,6 +896,10 @@ function transferRouteItem(editor,dealId){
   companyChoose(box,party||{id:'',inn:item[prefix+'Inn'],name:item[prefix]});
  }
  if(!dealId){
+  for(const name of ['weight','volume','distanceKm']){
+   const input=editor.elements[name];
+   if(!input.value.trim()&&item[name]!=null)input.value=item[name];
+  }
   if(!editor.elements.name.value.trim())editor.elements.name.value=[item.from,item.to].filter(Boolean).join(' → ');
   if(!editor.elements.cargo.value.trim())editor.elements.cargo.value=item.cargo||'';
   const rate=editor.elements[item.kind==='truck'?'carrier':'client'];
@@ -877,7 +913,38 @@ function routeAddressFields(record={},withItem=false){
 function prepareTransferAddresses(editor){
  for(const name of ['loadingAddress','unloadingAddress'])setupAddressPicker(editor,name);
 }
-function saveDeal(f,id){let v=values(f);if(!v.name)return toast('Укажи маршрут');put('deals',{...db.deals.find(x=>x.id===id),...v,id:id||uid()})}function changeStage(id,status){render();dealForm(id,'',status)}
+function saveDeal(form,id){
+ const record=values(form);
+ let firstError;
+ const check=(name,message)=>{
+  const input=form.elements[name];
+  dealFieldError(input,message);
+  if(message&&!firstError)firstError=input;
+ };
+ record.name=record.name.trim();
+ check('name',record.name?'':'Укажи маршрут или название');
+ for(const [name,[,requiredMessage]] of Object.entries(dealNumbers)){
+  const value=record[name].trim();
+  const normalized=value.replace(/[ \u00a0\u202f]/g,'').replace(',','.');
+  let message='';
+  if(!value&&form.elements[name].required)message=requiredMessage;
+  if(value&&(!/^\d+(?:\.\d+)?$/.test(normalized)||!Number.isFinite(Number(normalized))))message='Введи неотрицательное число';
+  check(name,message);
+  record[name]=normalized;
+ }
+ const status=record.status;
+ const closed=['Выполнена','Закрыта','Не состоялась'].includes(status);
+ check('closedDate',closed&&form.elements.closedDate.validity.badInput?'Проверь дату завершения':
+  closed&&record.closedDate>today()?'Дата завершения не может быть в будущем':'');
+ record.cancelReason=record.cancelReason.trim();
+ check('cancelReason',status==='Не состоялась'&&!record.cancelReason?'Укажи причину':'');
+ if(firstError){
+  firstError.focus();
+  return;
+ }
+ put('deals',{...db.deals.find(deal=>deal.id===id),...record,id:id||uid()});
+}
+function changeStage(id,status){render();dealForm(id,'',status)}
 
 function callRows(limit=999){let a=db.calls.filter(c=>callInQueue(c)).filter(c=>page!=='Задачи и звонки'||taskTypeFilter==='Все'||taskType(c)===taskTypeFilter).sort((a,b)=>Number(a.done)-Number(b.done)||(a.date+a.time).localeCompare(b.date+b.time)).slice(0,limit);return a.map(c=>`<div class="row"><div><span class="badge gray">${esc(taskType(c))}</span> <strong>${esc(c.name)}</strong>${c.deletionRequested?' <span class="badge amber">На удаление</span>':''}<small>${esc(c.phone)} · ${esc(c.topic)}${c.deletionRequested?' · Запрос от: '+esc(c.deletionBy||'сотрудник')+(c.deletionReason?' · '+esc(c.deletionReason):''):''}</small></div><div><span class="badge ${!c.done&&c.date<=today()?'amber':'gray'}">${c.done?'Выполнен':esc(c.date+' '+c.time)}</span> <button onclick="callForm('${c.id}')">Изменить</button> <button onclick="finishCall('${c.id}')">${c.done?'Вернуть':'✓ Готово'}</button> ${currentUser.role==='member'?(c.deletionRequested?'<button disabled>Запрос отправлен</button>':'<button onclick="requestCallDeletion(\''+c.id+'\')">Пометить на удаление</button>'):(c.deletionRequested?'<button onclick="cancelCallDeletion(\''+c.id+'\')">Снять пометку</button>':'')+'<button onclick="deleteCall(\''+c.id+'\')">Удалить</button>'}</div></div>`).join('')||'<div class="empty">Нет задач этого типа</div>'}async function finishCall(id){const next=structuredClone(db),c=next.calls.find(x=>x.id===id);c.done=!c.done;if(c.done)next.notes.unshift({id:uid(),date:new Date().toISOString(),partner:c.partner||'',text:`Задача выполнена (${taskType(c)}): ${c.name}. ${c.topic}`});await persist(next);render()}
 function templateForm(id){let t=db.templates.find(x=>x.id===id)||{};form('Редактор шаблона',field('name','Название',t.name)+select('type','Тип',['Звонок','Письмо'],t.type)+`<label style="grid-column:1/-1">Текст (замени поля в фигурных скобках)<textarea name="text" id="templateText" style="min-height:300px">${esc(t.text)}</textarea></label><button type="button" onclick="copyText()">Скопировать текст</button>`,`saveTemplate(this,'${id||''}')`)}function saveTemplate(f,id){let v=values(f);if(!v.name||!v.text)return toast('Заполни название и текст');put('templates',{...v,id:id||uid()})}async function copyText(){try{await navigator.clipboard.writeText($('#templateText').value);toast('Текст скопирован')}catch{$('#templateText').select();toast('Выделено — скопируй текст вручную')}}
