@@ -12,13 +12,17 @@ from zoneinfo import ZoneInfo
 from flask import abort, g, jsonify, request, send_file
 from openpyxl import Workbook
 
+from crm_access import action_allowed, require_action, require_section, section_allowed
+
 FINAL_STAGES = ('Выполнена', 'Не состоялась', 'Закрыта')
 COMPLETED = ('Выполнена', 'Закрыта')
 MOSCOW = ZoneInfo('Europe/Moscow')
 
 
 def visible_deals(rows, user):
-    if user['role'] != 'member':
+    if not section_allowed('deals'):
+        return []
+    if user['role'] != 'member' or action_allowed('deals.view_all'):
         return rows
     return [row for row in rows if row.get('assigneeId') == user['id']]
 
@@ -42,8 +46,18 @@ def update_deals(rows, previous, user, active_users):
         old = old_rows.get(row['id'])
         if member and old is not None and row['id'] not in visible:
             abort(403, 'Можно менять только свои сделки')
-        if member:
-            row['assigneeId'] = user['id']
+        if member and old and old.get('assigneeId') != user['id'] and not action_allowed('deals.edit_all'):
+            if row == old:
+                result.append(old)
+                continue
+            if not action_allowed('deals.assign') or {**row, 'assigneeId': old.get('assigneeId')} != {**old, 'assigneeId': old.get('assigneeId')}:
+                abort(403, 'Можно редактировать только свои сделки')
+        if member and not action_allowed('deals.assign'):
+            assignee = old.get('assigneeId') if old else user['id']
+            if row.get('assigneeId', assignee) != assignee:
+                abort(403, 'Нет права менять ответственного')
+            if not old:
+                row['assigneeId'] = assignee
         else:
             assignee = row.get('assigneeId', old.get('assigneeId', '') if old else user['id'])
             if not isinstance(assignee, str) or (assignee and assignee not in active_users
@@ -92,6 +106,7 @@ def publish_search_cargo(data, previous, user):
                 deal['routeItem'] = item['id']
                 break
         else:
+            require_section('cargo')
             addresses = [deal.get(field) for field in ('loadingAddress', 'unloadingAddress')]
             if any(not isinstance(value, str) or not value.strip() for value in addresses):
                 abort(400, 'Укажи адреса погрузки и выгрузки для поиска машины')
@@ -129,6 +144,9 @@ def register_deal_reports(app, db):
     @app.get('/api/deals/report')
     @app.get('/api/deals/report.xlsx')
     def deal_report():
+        if request.path.endswith('.xlsx'):
+            require_action('deals.export')
+        all_deals = action_allowed('deals.view_all')
         current = datetime.now(MOSCOW).date()
         mode = request.args.get('mode', 'month')
         period = request.args.get('period', current.isoformat()[:7] if mode == 'month' else str(current.year))
@@ -136,12 +154,12 @@ def register_deal_reports(app, db):
         if mode not in ('month', 'year') or not re.fullmatch(
                 r'\d{4}-(?:0[1-9]|1[0-2])' if mode == 'month' else r'\d{4}', period):
             abort(400, 'Проверь период отчёта')
-        if g.user['role'] == 'member' and assignee and assignee != g.user['id']:
+        if not all_deals and assignee and assignee != g.user['id']:
             abort(403)
         with db() as q:
             workspace = json.loads(q('SELECT data FROM workspace WHERE id=1').fetchone()['data'])
             people = ({u['id']: u['name'] for u in q('SELECT id,name FROM users').fetchall()}
-                      if g.user['role'] != 'member' else {g.user['id']: g.user['name']})
+                      if all_deals else {g.user['id']: g.user['name']})
         completed = [row for row in visible_deals(workspace['deals'], g.user)
                      if row['status'] in COMPLETED and (not assignee or row.get('assigneeId') == assignee)]
         groups = defaultdict(list)

@@ -26,11 +26,11 @@ let workspaceMenuOrder=null;
 function workspaceAdditionalSections(){
  const sections=['Документы','Договоры','Проверка','Календарь','Шаблоны','Заметки','Мессенджер'];
  if(currentUser.role!=='member')sections.push('Пользователи');
- return sections;
+ return sections.filter(canOpenPage);
 }
 function workspaceMenuForm(){
- const all=[...workspaceSections.map(([name])=>name),...workspaceAdditionalSections()];
- const configured=(workspaceMenuOrder??workspaceSections.map(([name])=>name)).filter(name=>all.includes(name));
+ const all=[...workspaceSections.filter(([name])=>canOpenPage(name)).map(([name])=>name),...workspaceAdditionalSections()];
+ const configured=(workspaceMenuOrder??workspaceSections.filter(([name])=>canOpenPage(name)).map(([name])=>name)).filter(name=>all.includes(name));
  const renderEditor=()=>{
   const row=(name,index)=>`<li><span>${name}</span><div class="calendar-agenda-actions">
    ${index<0?`<button data-menu-add="${all.indexOf(name)}">В основное</button>`:`
@@ -84,12 +84,15 @@ function renderWorkspaceNav(){
   </details>`;
  };
  const extra=workspaceAdditionalSections();
- const all=[...workspaceSections.map(([name])=>name),...extra];
+ const all=[...workspaceSections.filter(([name])=>canOpenPage(name)).map(([name])=>name),...extra];
  const icons=Object.fromEntries(workspaceSections);
  const settings='<button type="button" class="nav-menu-settings" onclick="workspaceMenuForm()">Настроить меню</button>';
  if(workspaceMenuOrder===null){
-  nav.innerHTML=workspaceSections.map(([name,icon])=>entry(name,icon)).join('')+
-   group('documents','Документы','file',extra.slice(0,2))+group('more','Ещё','more',extra.slice(2))+settings;
+  const documents=extra.filter(name=>['Документы','Договоры'].includes(name));
+  const others=extra.filter(name=>!documents.includes(name));
+  nav.innerHTML=workspaceSections.filter(([name])=>canOpenPage(name)).map(([name,icon])=>entry(name,icon)).join('')+
+   (documents.length?group('documents','Документы','file',documents):'')+
+   (others.length?group('more','Ещё','more',others):'')+settings;
  }else{
   const pinned=workspaceMenuOrder.filter(name=>all.includes(name));
   const others=all.filter(name=>!pinned.includes(name));
@@ -101,11 +104,23 @@ function renderWorkspaceNav(){
  nav.dataset.actor=currentUser.id;
  if(typeof showChatNavCount==='function')showChatNavCount(syncActor===currentUser.id?previousUnread:0);
 }
-function go(p){viewingLeads=false;if(p!=='Сделки')dealAssignee='';if(p==='Грузы и перевозчики')cargoCalculation=false;page=p;if(p==='Пользователи')return usersPage();render()}function heading(title,desc,button=''){return `<div class="heading"><div><div class="eyebrow">КСГ / РАБОЧЕЕ МЕСТО</div><h1>${title}</h1><p>${desc}</p></div>${button}</div>`}function addbtn(label,fn){return `<button class="primary" onclick="${fn}">＋ ${label}</button>`}function render(){if(!currentUser)return;renderWorkspaceNav();const app=$('#app');if(page==='Обзор'){overview(app);return}if(page==='Грузы и перевозчики'&&viewingLeads){renderLeadQueue(app);return}if(page==='Грузы и перевозчики'&&logisticsEnabled()&&cargoCalculation){
+function go(p){if(!canOpenPage(p))return toast('У вас нет доступа к этому разделу');viewingLeads=false;if(p!=='Сделки')dealAssignee='';if(p==='Грузы и перевозчики')cargoCalculation=false;page=p;if(p==='Пользователи')return usersPage();render()}function heading(title,desc,button=''){return `<div class="heading"><div><div class="eyebrow">КСГ / РАБОЧЕЕ МЕСТО</div><h1>${title}</h1><p>${desc}</p></div>${button}</div>`}function addbtn(label,fn){return `<button class="primary" onclick="${fn}">＋ ${label}</button>`}function render(){if(!currentUser)return;
+ if(!canOpenPage(page))page=Object.keys(staffSectionsByPage).find(canOpenPage)||'';
+ renderWorkspaceNav();const app=$('#app');
+ if(!page){app.innerHTML='<p class="panel">Нет доступных разделов. Обратись к администратору.</p>';return;}
+ if(page==='Грузы и перевозчики'){
+  if(viewingLeads&&!canOpen('leads'))viewingLeads=false;
+  if(cargoCalculation&&!canOpen('calculation'))cargoCalculation=false;
+  if(!viewingLeads&&!cargoCalculation&&!canOpen('cargo')){
+   if(canOpen('leads'))viewingLeads=true;
+   else if(canOpen('calculation')&&logisticsEnabled())cargoCalculation=true;
+   else {app.innerHTML='<p class="panel">Нет доступных вкладок.</p>';return;}
+  }
+ }if(page==='Обзор'){overview(app);return}if(page==='Грузы и перевозчики'&&viewingLeads){renderLeadQueue(app);return}if(page==='Грузы и перевозчики'&&logisticsEnabled()&&cargoCalculation){
  app.innerHTML=heading('Грузы и перевозчики','Рабочая база и расчёт экономики рейса.')+
   `<div class="panel cargo-calculation-tabs">${cargoTabs(true)}</div><div id="cargoCalculation"></div>`;
  renderAiLogistics($('#cargoCalculation'));return
-}if(page==='Мессенджер'){resetChat();app.innerHTML=chatShell();refreshDialogs();return}if(page==='Договоры'){contractsPage();return}if(page==='Календарь'){app.innerHTML=calendarShell();return}if(page==='Документы'){app.innerHTML=documentsShell();loadDocuments();return}if(page==='Грузы и перевозчики'){app.innerHTML=heading('Грузы и перевозчики','Москва — отправная точка. Вся Россия — направления работы.',addbtn(kind==='truck'?'Добавить машину':'Добавить заявку',"itemForm()"))+`<section class="panel"><div class="sectionhead"><h2>Поиск в рабочей базе</h2><button onclick="compare()">Сравнить <span id="count">${selected.size}</span></button></div>${cargoTabs(page==='Грузы и перевозчики')}<div class="filters"><label>Направление<input id="route" placeholder="Город или маршрут" oninput="rows()"></label><label>Тип кузова<select id="body" onchange="rows()"><option value="">Любой кузов</option><option>Тент</option><option>Изотерм</option><option>Рефрижератор</option></select></label><label>Вес до, тонн<input id="weight" type="number" min="0" placeholder="20" oninput="rows()"></label><label>Объём до, м³<input id="volume" type="number" min="0" step="any" placeholder="Без ограничений" oninput="rows()"></label><label>Ставка до, ₽<input id="rate" type="number" min="0" placeholder="Без ограничений" oninput="rows()"></label><label>Подача не позднее<input id="date" type="date" onchange="rows()"></label></div><div class="cargo-workbench"><div id="rows" class="route-cards"></div><section id="cargoRatePanel" class="cargo-rate-panel" hidden></section></div><div class="help">Общая база команды. Добавляй реальные заявки вручную. Внешний поиск: <a href="https://ati.su" target="_blank" rel="noopener">ATI.SU ↗</a></div></section>`;rows()}else if(page==='Контрагенты'){app.innerHTML=heading('Контрагенты','Клиенты и перевозчики: реквизиты, документы, история общения.',`<div class="actions">${currentUser.role!=='member'?'<button onclick="excelImportForm()">Импорт Excel</button>':''}${addbtn('Контрагент',"partnerForm()")}</div>`)+`<input id="partnerSearch" placeholder="Поиск по названию, ИНН или телефону" oninput="partnerRows(this.value)" style="margin-bottom:12px"><div id="partnersFilter" class="chips">${[['all','Все'],['free','Свободные'],['working','В работе'],['mine','Мои'],['archive','Архив']].map(([v,label])=>`<button class="${partnerWorkFilter===v?'active':''}" data-filter="${v}" onclick="setPartnerWorkFilter('${v}')">${label}</button>`).join('')}</div><div class="chips"><select aria-label="Тип контрагента" onchange="partnerTypeFilter=this.value;partnerRows($('#partnerSearch')?.value||'')">${[['all','Все типы'],['Грузоотправитель','Грузоотправители'],['Перевозчик','Перевозчики'],['Оба','Оба типа']].map(([v,l])=>`<option value="${v}" ${partnerTypeFilter===v?'selected':''}>${l}</option>`).join('')}</select></div><div class="cards" id="partners"></div>`;partnerRows('')}else if(page==='Проверка'){renderVerification(app)}else if(page==='Сделки'){renderDeals(app)}else if(page==='Задачи и звонки'){app.innerHTML=heading('Задачи и звонки','Договорённости не теряются. Время — московское.',addbtn('Новая задача',"callForm()"))+`<label>Тип<select onchange="taskTypeFilter=this.value;render()">${['Все',...taskTypes].map(t=>`<option ${t===taskTypeFilter?'selected':''}>${t}</option>`).join('')}</select></label><section class="panel">
+}if(page==='Мессенджер'){resetChat();app.innerHTML=chatShell();refreshDialogs();return}if(page==='Договоры'){contractsPage();return}if(page==='Календарь'){app.innerHTML=calendarShell();return}if(page==='Документы'){app.innerHTML=documentsShell();loadDocuments();return}if(page==='Грузы и перевозчики'){app.innerHTML=heading('Грузы и перевозчики','Москва — отправная точка. Вся Россия — направления работы.',addbtn(kind==='truck'?'Добавить машину':'Добавить заявку',"itemForm()"))+`<section class="panel"><div class="sectionhead"><h2>Поиск в рабочей базе</h2><button onclick="compare()">Сравнить <span id="count">${selected.size}</span></button></div>${cargoTabs(page==='Грузы и перевозчики')}<div class="filters"><label>Направление<input id="route" placeholder="Город или маршрут" oninput="rows()"></label><label>Тип кузова<select id="body" onchange="rows()"><option value="">Любой кузов</option><option>Тент</option><option>Изотерм</option><option>Рефрижератор</option></select></label><label>Вес до, тонн<input id="weight" type="number" min="0" placeholder="20" oninput="rows()"></label><label>Объём до, м³<input id="volume" type="number" min="0" step="any" placeholder="Без ограничений" oninput="rows()"></label><label>Ставка до, ₽<input id="rate" type="number" min="0" placeholder="Без ограничений" oninput="rows()"></label><label>Подача не позднее<input id="date" type="date" onchange="rows()"></label></div><div class="cargo-workbench"><div id="rows" class="route-cards"></div><section id="cargoRatePanel" class="cargo-rate-panel" hidden></section></div><div class="help">Общая база команды. Добавляй реальные заявки вручную. Внешний поиск: <a href="https://ati.su" target="_blank" rel="noopener">ATI.SU ↗</a></div></section>`;rows()}else if(page==='Контрагенты'){app.innerHTML=heading('Контрагенты','Клиенты и перевозчики: реквизиты, документы, история общения.',`<div class="actions">${canAct('partners.import')?'<button onclick="excelImportForm()">Импорт Excel</button>':''}${addbtn('Контрагент',"partnerForm()")}</div>`)+`<input id="partnerSearch" placeholder="Поиск по названию, ИНН или телефону" oninput="partnerRows(this.value)" style="margin-bottom:12px"><div id="partnersFilter" class="chips">${[['all','Все'],['free','Свободные'],['working','В работе'],['mine','Мои'],['archive','Архив']].map(([v,label])=>`<button class="${partnerWorkFilter===v?'active':''}" data-filter="${v}" onclick="setPartnerWorkFilter('${v}')">${label}</button>`).join('')}</div><div class="chips"><select aria-label="Тип контрагента" onchange="partnerTypeFilter=this.value;partnerRows($('#partnerSearch')?.value||'')">${[['all','Все типы'],['Грузоотправитель','Грузоотправители'],['Перевозчик','Перевозчики'],['Оба','Оба типа']].map(([v,l])=>`<option value="${v}" ${partnerTypeFilter===v?'selected':''}>${l}</option>`).join('')}</select></div><div class="cards" id="partners"></div>`;partnerRows('')}else if(page==='Проверка'){renderVerification(app)}else if(page==='Сделки'){renderDeals(app)}else if(page==='Задачи и звонки'){app.innerHTML=heading('Задачи и звонки','Договорённости не теряются. Время — московское.',addbtn('Новая задача',"callForm()"))+`<label>Тип<select onchange="taskTypeFilter=this.value;render()">${['Все',...taskTypes].map(t=>`<option ${t===taskTypeFilter?'selected':''}>${t}</option>`).join('')}</select></label><section class="panel">
   <div class="chips task-status-filters" aria-label="Статус задачи">
    ${[['all','Все'],['today','Сегодня'],['late','Просрочено'],['done','Выполнено']].map(([value,label])=>
     `<button aria-pressed="${taskStatusFilter===value}" onclick="taskStatusFilter='${value}';render()">${label}</button>`).join('')}
@@ -834,18 +849,41 @@ function renderDeals(root) {
   `<div class="deals-layout"><div class="board">${stages.map(stage=>{
    const deals=visible.filter(d=>(d.status==='Закрыта'?'Выполнена':d.status)===stage);
    return `<section data-stage-tone="${stages.indexOf(stage)}" data-stage="${stage}" class="column ${stage==='Выполнена'?'deal-completed':stage==='Не состоялась'?'deal-cancelled':''}">
-    <b>${stage} <span class="badge gray">${deals.length}</span></b>${deals.map(d=>`<div class="card" ${readOnly?'':`draggable="true" data-deal-id="${d.id}"`}>
+    <b>${stage} <span class="badge gray">${deals.length}</span></b>${deals.map(d=>{
+    const locked=readOnly||(currentUser.role==='member'&&d.assigneeId!==currentUser.id&&!canAct('deals.edit_all'));
+    return `<div class="card" ${locked?'':`draggable="true" data-deal-id="${d.id}"`}>
     <strong>${esc(d.name)}</strong><p>${esc(d.partner)}${d.carrierCompany?`<br>Перевозчик: ${esc(d.carrierCompany)}`:''}</p>
     <small>Заказчик: ${money(d.client)}<br>Перевозчик: ${money(d.carrier)}</small>
     <p>Разница ставок: ${money(d.client-d.carrier)}</p>
     ${d.closedDate?`<p>Завершена: ${esc(d.closedDate)}</p>`:''}
     ${d.cancelReason?`<p>Причина: ${esc(d.cancelReason)}</p>`:''}
-    ${readOnly?'':`<select aria-label="Статус" onchange="changeStage('${d.id}',this.value)">
+    ${locked?'':`<select aria-label="Статус" onchange="changeStage('${d.id}',this.value)">
     ${options(stages.map(name=>[name,name]),stage)}</select>
-    <button onclick="dealForm('${d.id}')">Подробнее</button>`}</div>`).join('')}</section>`;
+    <button onclick="dealForm('${d.id}')">Подробнее</button>`}${locked&&!readOnly?`<button onclick='viewDeal(\"${d.id}\")'>Посмотреть</button>`:''}</div>`}).join('')}</section>`;
   }).join('')}</div><section class="panel deal-report" id="dealReport"></section></div>`;
  if(!readOnly)enableDealDragging(root.querySelector('.board'));
  loadDealReport();
+}
+
+async function viewDeal(id){
+ const deal=db.deals.find(record=>record.id===id);
+ if(!deal)return;
+ let assign='';
+ if(canAct('deals.assign')){
+  try{
+   const {users}=await api('/task-assignees');
+   assign=`<label>Ответственный<select id="viewDealOwner">${options([['','Не назначен'],...users.map(user=>[user.id,user.name])],deal.assigneeId||'')}</select></label>
+    <button id="viewDealAssign">Сменить ответственного</button>`;
+  }catch(error){toast(error.message)}
+ }
+ show(`<h2>${esc(deal.name)}</h2><p>${esc(deal.status)}</p><p>${esc(deal.loadingAddress)} → ${esc(deal.unloadingAddress)}</p>
+  <p>${esc(deal.cargo)}</p><p>Заказчик · ${money(deal.client)}<br>Перевозчик · ${money(deal.carrier)}</p>
+  ${assign}<button onclick="closeModal()">Закрыть</button>`);
+ const button=$('#viewDealAssign');
+ if(button)button.onclick=()=>{
+  const current=db.deals.find(record=>record.id===id);
+  if(current)put('deals',{...current,assigneeId:$('#viewDealOwner').value});
+ };
 }
 
 function enableDealDragging(board){
@@ -916,9 +954,9 @@ async function loadDealReport() {
    ${options([['month','По месяцам'],['year','По годам']],mode)}</select>
    <input aria-label="Период отчёта" type="${mode==='month'?'month':'number'}" min="${mode==='year'?'1000':'0001-01'}"
     value="${esc(period)}" onchange="if(this.validity.valid&&this.value){dealReportPeriod=this.value;render()}">
-   ${currentUser.role!=='member'?`<select aria-label="Сотрудник" onchange="dealAssignee=this.value;render()">
+   ${canAct('deals.view_all')?`<select aria-label="Сотрудник" onchange="dealAssignee=this.value;render()">
     ${options([['','Все сотрудники'],...staff.map(u=>[u.id,u.name])],dealAssignee)}</select>`:''}
-   <a class="link" href="/api/deals/report.xlsx?${esc(query)}">Выгрузить Excel</a></div>
+   ${canAct('deals.export')?`<a class="link" href="/api/deals/report.xlsx?${esc(query)}">Выгрузить Excel</a>`:''}</div>
    <div class="deal-totals">${[['Выполнено',summary.count],['Заказчики',money(summary.client)],
    ['Перевозчики',money(summary.carrier)],['Разница ставок',money(summary.spread)]].map(([label,value])=>
     `<div><small>${label}</small><strong>${value}</strong></div>`).join('')}</div>
@@ -953,7 +991,7 @@ function dealFieldError(input,message){
 async function dealForm(id,routeItem='',stage=''){
  const d=db.deals.find(deal=>deal.id===id)||{routeItem};
  let owner='';
- if(currentUser.role!=='member'){
+ if(canAct('deals.assign')){
   try{
    const {users}=await api('/task-assignees');
    const selected=d.assigneeId??(id?'':currentUser.id);
@@ -1136,7 +1174,7 @@ async function changeStage(id,status){
 
 function callRows(limit=999){let a=db.calls.filter(c=>callInQueue(c)).filter(c=>page!=='Задачи и звонки'||taskTypeFilter==='Все'||taskType(c)===taskTypeFilter)
  .filter(c=>taskStatusFilter==='all'||(taskStatusFilter==='done'?c.done:!c.done&&c.date&&
-  (taskStatusFilter==='today'?c.date===today():c.date<today()))).sort((a,b)=>Number(a.done)-Number(b.done)||(a.date+a.time).localeCompare(b.date+b.time)).slice(0,limit);return a.map(c=>`<div class="row task-card"><div><span class="badge task-type" data-type="${esc(taskType(c))}">${esc(taskType(c))}</span> <strong>${esc(c.name)}</strong>${c.deletionRequested?' <span class="badge amber">На удаление</span>':''}<small>${esc(c.phone)} · ${esc(c.topic)}${c.deletionRequested?' · Запрос от: '+esc(c.deletionBy||'сотрудник')+(c.deletionReason?' · '+esc(c.deletionReason):''):''}</small></div><div><span class="badge ${!c.done&&c.date<=today()?'amber':'gray'}">${c.done?'Выполнен':esc(c.date+' '+c.time)}</span> <button onclick="callForm('${c.id}')">Изменить</button> <button onclick="finishCall('${c.id}')">${c.done?'Вернуть':'✓ Готово'}</button> ${currentUser.role==='member'?(c.deletionRequested?'<button disabled>Запрос отправлен</button>':'<button onclick="requestCallDeletion(\''+c.id+'\')">Пометить на удаление</button>'):(c.deletionRequested?'<button onclick="cancelCallDeletion(\''+c.id+'\')">Снять пометку</button>':'')+'<button onclick="deleteCall(\''+c.id+'\')">Удалить</button>'}</div></div>`).join('')||'<div class="empty">Нет задач этого типа</div>'}async function finishCall(id){const next=structuredClone(db),c=next.calls.find(x=>x.id===id);c.done=!c.done;if(c.done)next.notes.unshift({id:uid(),date:new Date().toISOString(),partner:c.partner||'',text:`Задача выполнена (${taskType(c)}): ${c.name}. ${c.topic}`});await persist(next);render()}
+  (taskStatusFilter==='today'?c.date===today():c.date<today()))).sort((a,b)=>Number(a.done)-Number(b.done)||(a.date+a.time).localeCompare(b.date+b.time)).slice(0,limit);return a.map(c=>`<div class="row task-card"><div><span class="badge task-type" data-type="${esc(taskType(c))}">${esc(taskType(c))}</span> <strong>${esc(c.name)}</strong>${c.deletionRequested?' <span class="badge amber">На удаление</span>':''}<small>${esc(c.phone)} · ${esc(c.topic)}${c.deletionRequested?' · Запрос от: '+esc(c.deletionBy||'сотрудник')+(c.deletionReason?' · '+esc(c.deletionReason):''):''}</small></div><div><span class="badge ${!c.done&&c.date<=today()?'amber':'gray'}">${c.done?'Выполнен':esc(c.date+' '+c.time)}</span> <button onclick="callForm('${c.id}')">Изменить</button> <button onclick="finishCall('${c.id}')">${c.done?'Вернуть':'✓ Готово'}</button> ${currentUser.role==='member'?(c.deletionRequested?'<button disabled>Запрос отправлен</button>':'<button onclick="requestCallDeletion(\''+c.id+'\')">Пометить на удаление</button>'):(c.deletionRequested?'<button onclick="cancelCallDeletion(\''+c.id+'\')">Снять пометку</button>':'')+'<button onclick="deleteCall(\''+c.id+'\')">Удалить</button>'}</div></div>`).join('')||'<div class="empty">Нет задач этого типа</div>'}async function finishCall(id){const next=structuredClone(db),c=next.calls.find(x=>x.id===id);c.done=!c.done;if(c.done)if(canOpen('notes'))next.notes.unshift({id:uid(),date:new Date().toISOString(),partner:c.partner||'',text:`Задача выполнена (${taskType(c)}): ${c.name}. ${c.topic}`});await persist(next);render()}
 function templateForm(id){let t=db.templates.find(x=>x.id===id)||{};form('Редактор шаблона',field('name','Название',t.name)+select('type','Тип',['Звонок','Письмо'],t.type)+`<label style="grid-column:1/-1">Текст (замени поля в фигурных скобках)<textarea name="text" id="templateText" style="min-height:300px">${esc(t.text)}</textarea></label><button type="button" onclick="copyText()">Скопировать текст</button>`,`saveTemplate(this,'${id||''}')`)}function saveTemplate(f,id){let v=values(f);if(!v.name||!v.text)return toast('Заполни название и текст');put('templates',{...v,id:id||uid()})}async function copyText(){try{await navigator.clipboard.writeText($('#templateText').value);toast('Текст скопирован')}catch{$('#templateText').select();toast('Выделено — скопируй текст вручную')}}
 function history(partner){let a=db.notes.filter(n=>!partner||n.partner===partner);return a.map(n=>`<div class="note timeline-note"><small>${new Date(n.date).toLocaleString('ru-RU',{timeZone:'Europe/Moscow'})} · ${esc(db.partners.find(p=>p.id===n.partner)?.name||'Общая заметка')}</small><div style="white-space:pre-wrap">${esc(n.text)}</div></div>`).join('')||'<p>История пока пуста</p>'}function noteForm(partner=''){if($('#modal').open)closeModal();form('Новая заметка',`<label style="grid-column:1/-1">Контрагент<select name="partner"><option value="">Общая заметка</option>${db.partners.map(p=>`<option value="${p.id}" ${partner===p.id?'selected':''}>${esc(p.name)}</option>`).join('')}</select></label><label style="grid-column:1/-1">Итог контакта / договорённости<textarea name="text" required></textarea></label>`,`put('notes',{...values(this),id:uid(),date:new Date().toISOString()})`)}function backup(){let a=document.createElement('a'),u=URL.createObjectURL(new Blob([JSON.stringify(db,null,2)],{type:'application/json'}));a.href=u;a.download='ksg-backup-'+today()+'.json';a.click();setTimeout(()=>URL.revokeObjectURL(u),5000)}async function restore(e){try{if(currentUser.role==='member')return toast('Импорт доступен администратору');const f=e.target.files[0];if(!f)return;if(f.size>4000000)throw Error('Файл должен быть меньше 4 МБ');const x=JSON.parse(await f.text());if(!['items','partners','deals','calls','notes','templates'].every(k=>Array.isArray(x[k])))throw Error('Неверный формат резервной копии');if(confirm('Заменить общую базу данными из файла? Сначала сохрани текущую базу кнопкой Экспорт.')){if(await persist(x)){render();toast('Данные импортированы')}}}catch(err){toast(err.message)}e.target.value=''}
 
@@ -1148,8 +1186,8 @@ function partnerDeletionInfo(p){
 }
 function partnerDeletionButtons(p){
  if(!p.id)return '';
- if(p.archived)return `<button type="button" onclick="archivePartner('${p.id}',false)">Восстановить</button>`;
- const archive=`<button type="button" onclick="archivePartner('${p.id}',true)">В архив</button>`;
+ if(p.archived)return !canAct('partners.archive')?'':`<button type="button" onclick="archivePartner('${p.id}',false)">Восстановить</button>`;
+ const archive=canAct('partners.archive')?`<button type="button" onclick="archivePartner('${p.id}',true)">В архив</button>`:'';
  if(currentUser.role==='member')return archive+(p.deletionRequested?'':` <button type="button" onclick="partnerDeletion('${p.id}','mark')">Пометить на удаление</button>`);
  return `<div class="actions">${archive}${p.deletionRequested?`<button type="button" onclick="partnerDeletion('${p.id}','cancel')">Снять пометку</button>`:''}<button type="button" onclick="partnerDeletion('${p.id}','delete')">Удалить контрагента</button></div>`;
 }

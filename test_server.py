@@ -99,6 +99,62 @@ class CRMTest(unittest.TestCase):
         self.assertEqual(book.active['B2'].data_type, 's')
         self.assertEqual(book.active.max_row, 3)
 
+    def test_employee_access_blocks_direct_requests_and_keeps_hidden_records(self):
+        worker, worker_id = self.ready_member()
+        uid = '/api/users/' + worker_id + '/access'
+        state = self.owner.get('/api/state').json
+        state['data']['items'] = [dict(id='private-cargo', kind='cargo', name='Внутренняя заявка',
+                                     **{'from': 'Москва', 'to': 'Тула'})]
+        state['data']['deals'] = [
+            dict(id='team-deal', name='Командная сделка', status='Новая'),
+            dict(id='worker-deal', name='Своя сделка', status='Новая', assigneeId=worker_id),
+        ]
+        self.assertEqual(self.write(self.owner, state).status_code, 200)
+        initial = self.owner.get(uid).json
+        self.assertIn('documents', initial['access']['sections'])
+        self.assertEqual(worker.get(uid).status_code, 403)
+        scoped = dict(sections=['deals', 'leads'], actions=['deals.view_all', 'deals.assign', 'leads.assign'], revision=0)
+        self.assertEqual(self.post(worker, uid, scoped, 'PUT').status_code, 403)
+        self.assertEqual(self.post(self.owner, uid, scoped, 'PUT').status_code, 200)
+        self.assertEqual(worker.get('/api/state').status_code, 401)
+        self.login(worker, 'worker', 'worker-changed-test-password')
+        self.assertEqual(self.post(self.owner, uid, scoped, 'PUT').status_code, 409)
+        self.assertEqual(worker.get('/api/documents').status_code, 403)
+        self.assertEqual(worker.get('/api/chat/unread').status_code, 403)
+        self.assertEqual(worker.get('/api/contracts').status_code, 403)
+        self.assertEqual(worker.get('/api/ai-logistics/history').status_code, 403)
+        self.assertEqual(worker.get('/api/deals/report.xlsx').status_code, 403)
+        self.assertEqual(worker.get('/api/leads?view=all').status_code, 403)
+        self.assertEqual(worker.get('/api/task-assignees').status_code, 200)
+        view = worker.get('/api/state').json
+        self.assertEqual(view['data']['items'], [])
+        self.assertEqual(len(view['data']['deals']), 2)
+        view['data']['deals'][0]['name'] = 'Недопустимое изменение'
+        self.assertEqual(self.write(worker, view).status_code, 403)
+        view = worker.get('/api/state').json
+        view['data']['items'] = state['data']['items']
+        self.assertEqual(self.write(worker, view).status_code, 403)
+        view = worker.get('/api/state').json
+        own = next(deal for deal in view['data']['deals'] if deal['id'] == 'worker-deal')
+        own['name'] = 'Допустимое изменение'
+        self.assertEqual(self.write(worker, view).status_code, 200)
+        fresh = self.owner.get('/api/state').json['data']
+        self.assertEqual(fresh['items'][0]['id'], 'private-cargo')
+        self.assertEqual(fresh['deals'][0]['name'], 'Командная сделка')
+        view = worker.get('/api/state').json
+        view['data']['deals'][0]['assigneeId'] = worker_id
+        self.assertEqual(self.write(worker, view).status_code, 200)
+
+        incoming = dict(requestId='01234567-aaaa-bbbb-cccc-0123456789ab', name='Клиент',
+                        phone='+79991234567', **{'from': 'Москва', 'to': 'Тула'})
+        visitor = self.app.test_client()
+        self.assertEqual(visitor.post('/api/lead', json=incoming, headers={'Origin': 'https://ksg-logistics.ru'}).status_code, 201)
+        route = '/api/leads/' + incoming['requestId']
+        assignee = self.owner.get('/api/session').json['user']['id']
+        self.assertEqual(self.post(worker, route, dict(action='assign', version=0, assignee=assignee), 'PATCH').status_code, 200)
+        self.assertEqual(worker.get(route).json, {'assigned': True, 'responsible': self.owner.get('/api/session').json['user']['name']})
+        self.assertEqual(self.post(worker, route, dict(action='convert', version=1), 'PATCH').status_code, 409)
+
     def test_website_lead_intake_claim_and_conversion(self):
         member, member_id = self.ready_member()
         public = self.app.test_client()
@@ -153,30 +209,26 @@ class CRMTest(unittest.TestCase):
         for _ in range(10):
             self.assertEqual(self.post(c,'/api/login',dict(login='nobody',password='wrong')).status_code,401)
         self.assertEqual(self.post(c,'/api/login',dict(login='nobody',password='wrong')).status_code,429)
-    def test_admin_cannot_promote_or_disable_owner(self):
+    def test_admin_cannot_manage_user_accounts(self):
         self.assertEqual(self.post(self.owner,'/api/users',dict(login='manager',name='Администратор',password='manager-initial-password',role='admin')).status_code,201)
         c=self.app.test_client()
         self.login(c,'manager','manager-initial-password')
         self.post(c,'/api/password',dict(old='manager-initial-password',password='manager-changed-password'))
         self.login(c,'manager','manager-changed-password')
-        owner=next(u for u in c.get('/api/users').json['users'] if u['role']=='owner')
+        self.assertEqual(c.get('/api/users').status_code,403)
+        owner=next(u for u in self.owner.get('/api/users').json['users'] if u['role']=='owner')
         self.assertEqual(self.post(c,'/api/users/'+owner['id'],dict(active=False),method='PATCH').status_code,403)
         self.assertEqual(self.post(c,'/api/users',dict(login='newadmin',name='Another',password='newadmin-test-password',role='admin')).status_code,403)
-    def test_admin_edits_and_deletes_member(self):
+    def test_owner_edits_and_deletes_member(self):
         worker = self.member()
-        self.post(self.owner, '/api/users', dict(login='manager', name='Manager', password='manager-initial-password', role='admin'))
-        manager = self.app.test_client()
-        self.login(manager, 'manager', 'manager-initial-password')
-        self.post(manager, '/api/password', dict(old='manager-initial-password', password='manager-changed-password'))
-        self.login(manager, 'manager', 'manager-changed-password')
-        users = manager.get('/api/users').json['users']
+        users = self.owner.get('/api/users').json['users']
         uid = next(u['id'] for u in users if u['login'] == 'worker')
         path = '/api/users/' + uid
-        self.assertEqual(self.post(manager, path, dict(login='admin'), method='PATCH').status_code, 409)
-        self.assertEqual(self.post(manager, path, dict(name=''), method='PATCH').status_code, 400)
-        self.assertEqual(self.post(manager, path, dict(name='Новое имя', login='newworker'), method='PATCH').status_code, 200)
+        self.assertEqual(self.post(self.owner, path, dict(login='admin'), method='PATCH').status_code, 409)
+        self.assertEqual(self.post(self.owner, path, dict(name=''), method='PATCH').status_code, 400)
+        self.assertEqual(self.post(self.owner, path, dict(name='Новое имя', login='newworker'), method='PATCH').status_code, 200)
         self.assertIsNone(worker.get('/api/session').json['user'])
-        edited = next(u for u in manager.get('/api/users').json['users'] if u['id'] == uid)
+        edited = next(u for u in self.owner.get('/api/users').json['users'] if u['id'] == uid)
         self.assertEqual((edited['name'], edited['login']), ('Новое имя', 'newworker'))
         self.login(worker, 'newworker', 'worker-initial-test-password')
         with self.app.crm_db() as q:
@@ -185,17 +237,17 @@ class CRMTest(unittest.TestCase):
         state = self.owner.get('/api/state').json
         for u in users:
             if u['role'] != 'member':
-                self.assertEqual(self.post(manager, '/api/users/' + u['id'], {}, method='DELETE').status_code, 403)
-        self.assertEqual(self.post(manager, path, {}, method='DELETE').status_code, 200)
+                self.assertEqual(self.post(self.owner, '/api/users/' + u['id'], {}, method='DELETE').status_code, 403)
+        self.assertEqual(self.post(self.owner, path, {}, method='DELETE').status_code, 200)
         self.assertIsNone(worker.get('/api/session').json['user'])
-        self.assertNotIn(uid, [u['id'] for u in manager.get('/api/users').json['users']])
-        self.assertEqual(self.post(manager, path, {}, method='DELETE').status_code, 404)
-        self.assertEqual(self.post(manager, path, dict(active=True), method='PATCH').status_code, 404)
+        self.assertNotIn(uid, [u['id'] for u in self.owner.get('/api/users').json['users']])
+        self.assertEqual(self.post(self.owner, path, {}, method='DELETE').status_code, 404)
+        self.assertEqual(self.post(self.owner, path, dict(active=True), method='PATCH').status_code, 404)
         self.assertEqual(self.post(worker, '/api/login', dict(login='newworker', password='worker-initial-test-password')).status_code, 401)
         self.assertEqual(self.owner.get('/api/state').json, state)
         with self.app.crm_db() as q:
             self.assertEqual(q('SELECT uploader_id FROM documents WHERE id=?', ('doc-user',)).fetchone()['uploader_id'], uid)
-        self.assertEqual(self.post(manager, '/api/users', dict(name='Replacement', login='newworker', password='replacement-password')).status_code, 201)
+        self.assertEqual(self.post(self.owner, '/api/users', dict(name='Replacement', login='newworker', password='replacement-password')).status_code, 201)
 
     def test_health_and_hashed_passwords(self):
         self.assertEqual(self.owner.get('/healthz').status_code,200)

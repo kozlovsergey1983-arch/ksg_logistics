@@ -26,7 +26,7 @@ setInterval(refreshLeadCount,15000);
 async function resumeLeadNotification(){
  const url=new URL(location.href);
  const id=url.searchParams.get('lead');
- if(!id||!currentUser||currentUser.must_change)return;
+ if(!id||!currentUser||currentUser.must_change||!canOpen('leads'))return;
  url.searchParams.delete('lead');
  leadBrowserHistory.replaceState(null,'',url);
  openLeadQueue('queue');
@@ -34,11 +34,12 @@ async function resumeLeadNotification(){
   const {lead,responsible,assigned}=await api('/leads/'+encodeURIComponent(id));
   if(assigned)return toast('Заявка уже в работе'+(responsible?' · '+responsible:''));
   openLeadQueue(lead.assignee===currentUser.id?'mine':lead.assignee?'all':'queue');
-  await openLeadCard(lead,currentUser.role!=='member');
+  await openLeadCard(lead);
  }catch(error){toast(error.message)}
 }
 
 function openLeadQueue(view='queue'){
+ if(!canOpen('leads'))return;
  leadView=view;
  page='Грузы и перевозчики';
  viewingLeads=true;
@@ -48,14 +49,15 @@ function openLeadQueue(view='queue'){
 function overview(root){
  const due=db.calls.filter(c=>!c.done&&c.date&&c.date<=today()&&callInQueue(c));
  root.innerHTML=heading('Обзор','Заявки и задачи на сегодня')+`<div class="stats">
-  <button class="stat overview-link overview-queue" onclick="openLeadQueue('queue')"><small>Без ответственного</small><strong id="leadQueueCount">…</strong></button>
-  <button class="stat overview-link overview-mine" onclick="openLeadQueue('mine')"><small>Мои заявки в работе</small><strong id="leadMineCount">…</strong></button>
+  ${canOpen('leads')?`<button class="stat overview-link overview-queue" onclick="openLeadQueue('queue')"><small>Без ответственного</small><strong id="leadQueueCount">…</strong></button>
+  <button class="stat overview-link overview-mine" onclick="openLeadQueue('mine')"><small>Мои заявки в работе</small><strong id="leadMineCount">…</strong></button>`:''}
   <button class="stat overview-link overview-tasks" onclick="go('Задачи и звонки')"><small>Задачи на сегодня</small><strong>${due.filter(c=>c.date===today()).length}</strong></button>
   </div><section class="panel"><div class="sectionhead"><h2>Ближайшие дела</h2><button onclick="go('Календарь')">Календарь →</button></div>
   ${due.sort((a,b)=>(a.date+a.time).localeCompare(b.date+b.time)).slice(0,5).map(c=>`<div class="row"><div><strong>${esc(c.name)}</strong>
    <small>${esc(c.date)} · ${esc(c.time)}${c.date<today()?' · Просрочена':''}</small></div>
    <button onclick="go('Задачи и звонки')">К задачам</button></div>`).join('')||'<p>На сегодня дел нет.</p>'}</section>`;
  const pending=$('#leadQueueCount'), mine=$('#leadMineCount');
+ if(!pending)return;
  api('/leads/counts').then(({counts})=>{
   pending.textContent=counts.queue;
   mine.textContent=counts.mine;
@@ -68,8 +70,8 @@ async function renderLeadQueue(root){
   <div><button id="leadPushSettings" hidden>Уведомления</button>
   <button onclick="render()">Обновить</button></div></div><div id="leadQueue">Загрузка…</div></section>`;
  const queue=$('#leadQueue');
- const admin=currentUser.role!=='member';
- if(!admin)prepareLeadPushSettings($('#leadPushSettings'));
+ const admin=canAct('leads.view_all');
+ if(currentUser.role==='member')prepareLeadPushSettings($('#leadPushSettings'));
  try{
   const {leads,counts}=await api('/leads?view='+leadView);
   if(!queue.isConnected)return;
@@ -83,7 +85,7 @@ async function renderLeadQueue(root){
     <span class="badge lead-state ${lead.assignee?'lead-assigned':'lead-unassigned'}">${lead.dealId?'Перенесена в сделку':esc(lead.responsible||'Без ответственного')}</span></div>
     <button data-lead="${index}">Открыть →</button></div>`).join('')||'<p>В этом списке пока нет заявок.</p>'}`;
   for(const button of queue.querySelectorAll('[data-lead]')){
-   button.onclick=()=>openLeadCard(leads[Number(button.dataset.lead)],admin);
+   button.onclick=()=>openLeadCard(leads[Number(button.dataset.lead)]);
   }
  }catch(error){if(queue.isConnected)queue.textContent=error.message}
 }
@@ -112,7 +114,8 @@ async function prepareLeadPushSettings(button){
 
 function leadRoute(lead){return [lead.from,lead.to].filter(Boolean).join(' → ')||'Маршрут не указан'}
 
-async function openLeadCard(lead,admin){
+async function openLeadCard(lead){
+ const admin=canAct('leads.assign');
  let people=[];
  if(admin&&!lead.dealId){
   try{people=(await api('/task-assignees')).users}
@@ -126,7 +129,7 @@ async function openLeadCard(lead,admin){
   <div class="actions">
   ${!lead.assignee&&!lead.dealId?'<button data-lead-action="claim" class="primary">Взять в работу</button>':''}
   ${admin&&!lead.dealId?'<button data-lead-action="assign">Назначить</button>':''}
-  ${lead.assignee&&!lead.dealId?'<button data-lead-action="convert">Создать сделку</button>':''}
+  ${lead.assignee&&!lead.dealId&&canOpen('deals')&&(currentUser.role!=='member'||lead.assignee===currentUser.id)?'<button data-lead-action="convert">Создать сделку</button>':''}
   <button onclick="closeModal()">Закрыть</button></div>`);
  const modal=$('#modal');
  for(const button of modal.querySelectorAll('[data-lead-action]')){

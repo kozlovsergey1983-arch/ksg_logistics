@@ -18,6 +18,8 @@ VAT_MODES = ('none', 'included', 'excluded')
 PAYMENT_MODES = ('prepaid', 'on_delivery', 'deferred')
 MONEY = Decimal('0.01')
 MSK = timezone(timedelta(hours=3))
+from crm_access import action_allowed, require_section
+
 AI_SCHEMA = [
     'CREATE TABLE IF NOT EXISTS logistics_search_locks (fingerprint TEXT PRIMARY KEY, attempt TEXT NOT NULL, started BIGINT NOT NULL)',
     '''CREATE TABLE IF NOT EXISTS logistics_search_history (
@@ -331,7 +333,7 @@ def register_ai_logistics(app, db, audit):
 
     @app.get('/api/ai-logistics/web-search/quota')
     def ai_web_quota():
-        if app.config['APP_ENV'] != 'production' or g.user['role'] not in ('owner', 'admin'):
+        if app.config['APP_ENV'] != 'production' or not action_allowed('calculation.paid_search'):
             abort(403)
         with db() as q:
             return jsonify(remaining=paid_remaining(q))
@@ -364,7 +366,7 @@ def register_ai_logistics(app, db, audit):
     @app.post('/api/ai-logistics/web-search')
     def ai_web_search():
         production = app.config['APP_ENV'] == 'production'
-        if app.config['APP_ENV'] not in ('test', 'production') or g.user['role'] not in ('owner', 'admin'):
+        if app.config['APP_ENV'] not in ('test', 'production') or not action_allowed('calculation.paid_search'):
             abort(403)
         if not production and request.json.get('confirmed') is not True:
             abort(400, 'Подтверди запуск поиска')
@@ -494,6 +496,7 @@ def register_ai_logistics(app, db, audit):
 
     @app.post('/api/ai-logistics/analysis/<identifier>/deal')
     def ai_transfer(identifier):
+        require_section('deals')
         if request.json.get('confirmed') is not True:
             abort(400, 'Подтверди создание сделки')
         with db() as q:

@@ -8,6 +8,9 @@ from pathlib import PurePath
 
 from flask import abort, g, jsonify, request, send_file, session
 
+from crm_access import require_section, section_allowed
+from crm_deals import visible_deals
+
 CHAT_SCHEMA = [
     "CREATE TABLE IF NOT EXISTS chat_messages (id TEXT PRIMARY KEY, sender TEXT NOT NULL, sender_name TEXT NOT NULL, recipient TEXT NOT NULL, body TEXT NOT NULL, created BIGINT NOT NULL)",
     'CREATE INDEX IF NOT EXISTS chat_conversation ON chat_messages (recipient,sender,created)',
@@ -60,7 +63,7 @@ def register_chat(app, db):
                     ROW_NUMBER() OVER (PARTITION BY peer ORDER BY created DESC,id DESC) AS position
                 FROM scoped
             )
-            SELECT r.peer,r.created,r.preview,r.count,f.name AS filename,c.title
+            SELECT r.peer,r.created,r.preview,r.count,f.name AS filename,c.title,c.kind
             FROM ranked r LEFT JOIN chat_files f ON f.message_id=r.id
             LEFT JOIN chat_cards c ON c.message_id=r.id WHERE r.position=1
             ORDER BY r.created DESC,r.id DESC''', (me, me, me, me, me)).fetchall()
@@ -74,7 +77,7 @@ def register_chat(app, db):
                                 online=bool(user and user['active'] and (user['seen'] or 0) >= now-60),
                                 active=not peer or bool(user and user['active']),
                                 count=row['count'], created=row['created'],
-                                preview=row['preview'] or row['filename'] or row['title'] or 'Сообщение'))
+                                preview=row['preview'] or row['filename'] or (row['title'] if section_allowed(row['kind']) else None) or 'Сообщение'))
             used.add(peer)
         if '' not in used:
             dialogs.append(dict(peer='', name='Общий чат', active=True, count=0))
@@ -107,7 +110,10 @@ def register_chat(app, db):
         messages = []
         for row in reversed(rows[:200]):
             message = dict(row)
-            if session.get('mobile_member'):
+            if not section_allowed(message['kind']):
+                for key in ('card_id', 'title', 'kind'):
+                    message[key] = None
+            elif session.get('mobile_member'):
                 message.pop('card_id', None)
             messages.append(message)
         cursor = f"{messages[0]['created']}:{messages[0]['id']}" if len(rows) > 200 else ''
@@ -148,7 +154,11 @@ def register_chat(app, db):
                 if kind not in ('deals', 'partners'):
                     abort(400, 'Выбери сделку или контрагента')
                 row = q('SELECT data FROM workspace WHERE id=1').fetchone()
-                card = next((v for v in json.loads(row['data'])[kind] if v['id'] == card_id), None)
+                require_section(kind)
+                records = json.loads(row['data'])[kind]
+                if kind == 'deals':
+                    records = visible_deals(records, g.user)
+                card = next((v for v in records if v['id'] == card_id), None)
                 if not card:
                     abort(404, 'Карточка не найдена')
                 q('INSERT INTO chat_cards VALUES (?,?,?,?)', (mid, kind, card_id, card['name']))
