@@ -88,14 +88,14 @@ function overview(root){
   ${canOpen('leads')?`<button class="stat overview-link overview-queue" onclick="openLeadQueue('queue')"><small>Без ответственного</small><strong id="leadQueueCount">…</strong></button>
   <button class="stat overview-link overview-mine" onclick="openLeadQueue('mine')"><small>Мои заявки в работе</small><strong id="leadMineCount">…</strong></button>`:''}
   <button class="stat overview-link overview-tasks" onclick="go('Задачи и звонки')"><small>Задачи на сегодня</small><strong>${due.filter(c=>c.date===today()).length}</strong></button>
+  ${currentUser.role!=='member'?`<section class="stat staff-presence" aria-labelledby="staffPresenceTitle">
+   <div class="staff-presence-heading"><h2 id="staffPresenceTitle">Сотрудники онлайн</h2><span class="badge" id="staffOnlineCount" aria-label="Количество сотрудников в сети">…</span></div>
+   <ul id="staffPresence" tabindex="0" aria-label="Статусы сотрудников"><li>Загрузка…</li></ul>
+  </section>`:''}
   </div><section class="panel"><div class="sectionhead"><h2>Ближайшие дела</h2><button onclick="go('Календарь')">Календарь →</button></div>
   ${due.sort((a,b)=>(a.date+a.time).localeCompare(b.date+b.time)).slice(0,5).map(c=>`<div class="row"><div><strong>${esc(c.name)}</strong>
    <small>${esc(c.date)} · ${esc(c.time)}${c.date<today()?' · Просрочена':''}</small></div>
-   <button onclick="go('Задачи и звонки')">К задачам</button></div>`).join('')||'<p>На сегодня дел нет.</p>'}</section>
-  ${currentUser.role!=='member'?`<section class="panel staff-presence">
-   <div class="sectionhead"><h2>Сотрудники онлайн</h2><span class="badge" id="staffOnlineCount" aria-label="Количество сотрудников в сети">…</span></div>
-   <ul id="staffPresence"><li>Загрузка…</li></ul>
-  </section>`:''}`;
+   <button onclick="go('Задачи и звонки')">К задачам</button></div>`).join('')||'<p>На сегодня дел нет.</p>'}</section>`;
  loadStaffPresence();
  const pending=$('#leadQueueCount'), mine=$('#leadMineCount');
  if(!pending)return;
