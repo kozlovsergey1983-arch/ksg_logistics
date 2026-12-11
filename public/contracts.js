@@ -2,7 +2,7 @@ const contractStatuses = ['Черновик', 'На согласовании', '
 
 async function contractsPage() {
     $('#app').innerHTML = heading('Договоры', 'Шаблоны Word, сформированные договоры и статусы',
-        '<div class="actions"><button onclick="contractForm()">＋ Договор</button>' +
+        '<div class="actions">' + (canAct('contracts.create')&&canOpen('partners')?'<button onclick="contractForm()">＋ Договор</button>':'') +
         (currentUser.role !== 'member' ? '<button onclick="companyDetailsForm()">Реквизиты КСГ</button><button onclick="templateUploadForm()">＋ Шаблон Word</button><button onclick="diadocPanel()">Диадок</button>' : '') +
         '</div>') + '<section class="panel" id="contractRegistry" aria-live="polite"></section>';
     await loadContractList($('#contractRegistry'), '');
@@ -13,7 +13,7 @@ async function loadContractList(target, filter) {
         const result = await api('/contracts' + filter);
         if (!target?.isConnected) return;
         target.innerHTML = result.contracts.map(c => {
-            const status = currentUser.role !== 'member' ?
+            const status = canAct('contracts.status') ?
                 `<select aria-label="Статус" onchange="contractStatus(this,'${c.id}','${c.status}')">${options(contractStatuses.map(s => [s, s]), c.status)}</select>` :
                 `<span class="badge">${esc(c.status)}</span>`;
             return `<div class="row contract-card" data-contract-status="${esc(c.status)}"><div><strong>${esc(c.number)} · ${esc(c.snapshot['partner.name'])}</strong>

@@ -99,6 +99,59 @@ class CRMTest(unittest.TestCase):
         self.assertEqual(book.active['B2'].data_type, 's')
         self.assertEqual(book.active.max_row, 3)
 
+    def test_employee_access_blocks_direct_requests_and_keeps_hidden_records(self):
+        worker, worker_id = self.ready_member()
+        uid = '/api/users/' + worker_id + '/access'
+        state = self.owner.get('/api/state').json
+        state['data']['items'] = [dict(id='private-cargo', kind='cargo', name='Внутренняя заявка',
+                                     **{'from': 'Москва', 'to': 'Тула'})]
+        state['data']['deals'] = [
+            dict(id='team-deal', name='Командная сделка', status='Новая'),
+            dict(id='worker-deal', name='Своя сделка', status='Новая', assigneeId=worker_id),
+        ]
+        self.assertEqual(self.write(self.owner, state).status_code, 200)
+        initial = self.owner.get(uid).json
+        self.assertIn('documents', initial['access']['sections'])
+        self.assertEqual(worker.get(uid).status_code, 403)
+        scoped = dict(sections=['deals', 'leads'], actions=['deals.view_all', 'leads.assign'], revision=0)
+        self.assertEqual(self.post(worker, uid, scoped, 'PUT').status_code, 403)
+        self.assertEqual(self.post(self.owner, uid, scoped, 'PUT').status_code, 200)
+        self.assertEqual(worker.get('/api/state').status_code, 401)
+        self.login(worker, 'worker', 'worker-changed-test-password')
+        self.assertEqual(self.post(self.owner, uid, scoped, 'PUT').status_code, 409)
+        self.assertEqual(worker.get('/api/documents').status_code, 403)
+        self.assertEqual(worker.get('/api/chat/unread').status_code, 403)
+        self.assertEqual(worker.get('/api/contracts').status_code, 403)
+        self.assertEqual(worker.get('/api/ai-logistics/history').status_code, 403)
+        self.assertEqual(worker.get('/api/deals/report.xlsx').status_code, 403)
+        self.assertEqual(worker.get('/api/leads?view=all').status_code, 403)
+        self.assertEqual(worker.get('/api/task-assignees').status_code, 200)
+        view = worker.get('/api/state').json
+        self.assertEqual(view['data']['items'], [])
+        self.assertEqual(len(view['data']['deals']), 2)
+        view['data']['deals'][0]['name'] = 'Недопустимое изменение'
+        self.assertEqual(self.write(worker, view).status_code, 403)
+        view = worker.get('/api/state').json
+        view['data']['items'] = state['data']['items']
+        self.assertEqual(self.write(worker, view).status_code, 403)
+        view = worker.get('/api/state').json
+        own = next(deal for deal in view['data']['deals'] if deal['id'] == 'worker-deal')
+        own['name'] = 'Допустимое изменение'
+        self.assertEqual(self.write(worker, view).status_code, 200)
+        fresh = self.owner.get('/api/state').json['data']
+        self.assertEqual(fresh['items'][0]['id'], 'private-cargo')
+        self.assertEqual(fresh['deals'][0]['name'], 'Командная сделка')
+
+        incoming = dict(requestId='01234567-aaaa-bbbb-cccc-0123456789ab', name='Клиент',
+                        phone='+79991234567', **{'from': 'Москва', 'to': 'Тула'})
+        visitor = self.app.test_client()
+        self.assertEqual(visitor.post('/api/lead', json=incoming, headers={'Origin': 'https://ksg-logistics.ru'}).status_code, 201)
+        route = '/api/leads/' + incoming['requestId']
+        assignee = self.owner.get('/api/session').json['user']['id']
+        self.assertEqual(self.post(worker, route, dict(action='assign', version=0, assignee=assignee), 'PATCH').status_code, 200)
+        self.assertEqual(worker.get(route).json, {'assigned': True, 'responsible': self.owner.get('/api/session').json['user']['name']})
+        self.assertEqual(self.post(worker, route, dict(action='convert', version=1), 'PATCH').status_code, 409)
+
     def test_website_lead_intake_claim_and_conversion(self):
         member, member_id = self.ready_member()
         public = self.app.test_client()

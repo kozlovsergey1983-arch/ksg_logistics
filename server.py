@@ -16,6 +16,8 @@ from pathlib import Path
 
 from ai_logistics import AI_SCHEMA, register_ai_logistics
 from crm_diadoc import DIADOC_SCHEMA, environment_settings, register_diadoc
+from crm_access import (ACCESS_SCHEMA, ACTIONS, SECTIONS, action_allowed, employee_access,
+                        require_action, restricted_collections, section_allowed, verify_route_access)
 from crm_leads import LEAD_PATH, LEAD_SCHEMA, register_leads
 from crm_deals import FINAL_STAGES, publish_search_cargo, register_deal_reports, update_deals, visible_deals
 from crm_contracts import CONTRACT_SCHEMA, register_contracts
@@ -125,7 +127,7 @@ def create_app(config=None):
         with db() as q:
             if app.config['DATABASE_URL']:
                 q('SELECT pg_advisory_xact_lock(724199)')
-            for sql in SCHEMA + LEAD_SCHEMA + (AI_SCHEMA if app.config['AI_LOGISTICS_ENABLED'] else []):
+            for sql in SCHEMA + LEAD_SCHEMA + ACCESS_SCHEMA + (AI_SCHEMA if app.config['AI_LOGISTICS_ENABLED'] else []):
                 q(sql)
             if not q('SELECT id FROM users LIMIT 1').fetchone():
                 password = app.config['ADMIN_PASSWORD']
@@ -172,6 +174,10 @@ def create_app(config=None):
         if not u:
             abort(401, 'Войди в систему')
         g.user = u
+        if u['role'] == 'member':
+            with db() as q:
+                g.staff_access, _ = employee_access(q, u['id'])
+        verify_route_access(request.path)
         if u['must_change'] and request.path not in ('/api/password', '/api/logout'):
             abort(403, 'Сначала смени временный пароль')
 
@@ -256,19 +262,21 @@ def create_app(config=None):
         if 'csrf' not in session:
             session['csrf'] = secrets.token_urlsafe(32)
         u = current_user()
-        menu = None
+        menu, access = None, None
         if u:
             with db() as q:
                 menu = q('SELECT data FROM workspace_menus WHERE user_id=?', (u['id'],)).fetchone()
+                if u['role'] == 'member':
+                    access, _ = employee_access(q, u['id'])
         return jsonify(user=public_user(u) if u else None, csrf=session['csrf'],
-                       menuOrder=json.loads(menu['data']) if menu else None,
+                       access=access, menuOrder=json.loads(menu['data']) if menu else None,
                        mobileMember=bool(u and session.get('mobile_member')),
                        aiLogistics=bool(u and app.config['AI_LOGISTICS_ENABLED'] and not session.get('mobile_member')),
-                       aiWebSearch=bool(u and u['role'] in ('owner', 'admin') and app.config['APP_ENV'] == 'test'
+                       aiWebSearch=bool(u and (u['role'] in ('owner', 'admin') or 'calculation.paid_search' in (access or {}).get('actions', ())) and app.config['APP_ENV'] == 'test'
                                         and app.config['AI_LOGISTICS_ENABLED'] and not session.get('mobile_member')),
                        aiPublicTariffs=bool(u and app.config['APP_ENV'] == 'production'
                                             and app.config['AI_LOGISTICS_ENABLED'] and not session.get('mobile_member')),
-                       aiPaidSearch=bool(u and u['role'] in ('owner', 'admin')
+                       aiPaidSearch=bool(u and (u['role'] in ('owner', 'admin') or 'calculation.paid_search' in (access or {}).get('actions', ()))
                                          and app.config['APP_ENV'] == 'production'
                                          and app.config['AI_LOGISTICS_ENABLED'] and not session.get('mobile_member')
                                          and app.config['KSG_YANDEX_SEARCH_FOLDER'] and app.config['KSG_YANDEX_SEARCH_KEY']))
@@ -344,6 +352,8 @@ def create_app(config=None):
         elif g.user['role'] == 'member':
             data['calls'] = [c for c in data['calls'] if c.get('assigneeId') == g.user['id']]
             data['deals'] = visible_deals(data['deals'], g.user)
+        for name in restricted_collections():
+            data[name] = []
         return jsonify(revision=row['revision'], data=data)
 
     def validate_state(data):
@@ -400,7 +410,10 @@ def create_app(config=None):
     def update_state():
         payload = request.get_json() or {}
         data, revision = payload.get('data'), payload.get('revision')
+        hidden = restricted_collections()
         if session.get('mobile_member'):
+            if 'calls' in hidden:
+                abort(403, 'У вас нет доступа к задачам')
             if not isinstance(data, dict) or type(revision) is not int:
                 abort(400)
             with db() as q:
@@ -430,6 +443,10 @@ def create_app(config=None):
             if previous['revision'] != revision:
                 abort(409, 'База изменена другим сотрудником. Обнови данные и повтори изменение')
             previous_data = json.loads(previous['data'])
+            for name in hidden:
+                if data[name]:
+                    abort(403, 'У вас нет доступа к этому разделу')
+                data[name] = previous_data[name]
             old_items = {item['id']: item for item in previous_data['items']}
             if g.user['role'] == 'member' and old_items.keys() - {item['id'] for item in data['items']}:
                 abort(403, 'Удалять заявки может только администратор')
@@ -457,6 +474,8 @@ def create_app(config=None):
                 old = old_partners.get(pid, {})
                 if any(partner.get(k) != old.get(k) for k in deletion_fields):
                     abort(403, 'Пометка на удаление изменяется отдельной кнопкой')
+                if bool(partner.get('archived')) != bool(old.get('archived')):
+                    require_action('partners.archive')
                 review_fields = ('result', 'checked', 'verificationSource')
                 review = tuple(partner.get(field) or '' for field in review_fields)
                 if review != tuple(old.get(field) or '' for field in review_fields):
@@ -487,9 +506,11 @@ def create_app(config=None):
                         if not party or party.get('archived') or party.get('deletionRequested'):
                             abort(409, 'Выбери действующую карточку контрагента из базы')
             active_users = {u['id'] for u in q('SELECT id FROM users WHERE active=1').fetchall()}
-            data['deals'] = update_deals(data['deals'], previous_data['deals'], g.user, active_users)
-            publish_search_cargo(data, previous_data, g.user)
-            task_transitions(data, previous_data, g.user, active_users)
+            if 'deals' not in hidden:
+                data['deals'] = update_deals(data['deals'], previous_data['deals'], g.user, active_users)
+                publish_search_cargo(data, previous_data, g.user)
+            if 'calls' not in hidden:
+                task_transitions(data, previous_data, g.user, active_users)
             validate_state(data)
             result = q('UPDATE workspace SET data=?,revision=revision+1 WHERE id=1 AND revision=?',
                        (json.dumps(data, ensure_ascii=False, allow_nan=False), revision))
@@ -499,7 +520,7 @@ def create_app(config=None):
         if g.user['role'] == 'member':
             data['calls'] = [c for c in data['calls'] if c.get('assigneeId') == g.user['id']]
             data['deals'] = visible_deals(data['deals'], g.user)
-        return jsonify(revision=revision+1, data=data)
+        return jsonify(revision=revision+1, data={key: [] if key in hidden else value for key, value in data.items()})
 
     def admin():
         if g.user['role'] not in ('owner','admin'):
@@ -640,7 +661,7 @@ def create_app(config=None):
 
     @app.post('/api/import/excel')
     def import_excel():
-        admin()
+        require_action('partners.import')
         upload = request.files.get('file')
         if not upload or not upload.filename.lower().endswith('.xlsx'):
             abort(400, 'Выбери файл Excel в формате .xlsx (до 5 МБ)')
@@ -697,21 +718,62 @@ def create_app(config=None):
 
     @app.get('/api/task-assignees')
     def task_assignees():
-        admin()
+        if not (action_allowed('leads.assign') or action_allowed('deals.assign')):
+            admin()
         with db() as q:
             rows = q('SELECT id,name FROM users WHERE active=1 ORDER BY name').fetchall()
         return jsonify(users=[dict(row) for row in rows])
 
+    def require_owner():
+        if g.user['role'] != 'owner':
+            abort(403, 'Доступно только главному администратору')
+
+    @app.route('/api/users/<uid>/access', methods=['GET', 'PUT'])
+    def staff_permissions(uid):
+        require_owner()
+        with db() as q:
+            target = q("SELECT name FROM users WHERE id=? AND role='member' AND id NOT IN (SELECT user_id FROM deleted_users)", (uid,)).fetchone()
+            if not target:
+                abort(404, 'Сотрудник не найден')
+            access, version = employee_access(q, uid)
+            if request.method == 'PUT':
+                body = request.json
+                if type(body.get('revision')) is not int or body['revision'] != version:
+                    abort(409, 'Права уже изменены. Открой настройки заново')
+                for key, options in (('sections', SECTIONS), ('actions', ACTIONS)):
+                    values = body.get(key)
+                    if not isinstance(values, list) or len(values) > len(options) or any(
+                            not isinstance(value, str) or value not in options for value in values):
+                        abort(400, 'Неизвестный раздел или право')
+                    access[key] = [value for value in options if value in values]
+                if any(ACTIONS[action][0] not in access['sections'] for action in access['actions']):
+                    abort(400, 'Для дополнительного права открой соответствующий раздел')
+                if 'deals.edit_all' in access['actions'] and 'deals.view_all' not in access['actions']:
+                    abort(400, 'Сначала разреши просмотр сделок всей команды')
+                encoded = json.dumps(access, ensure_ascii=False)
+                if version:
+                    changed = q('UPDATE staff_access SET data=?,revision=revision+1 WHERE user_id=? AND revision=?',
+                                (encoded, uid, version)).rowcount
+                else:
+                    changed = q('INSERT INTO staff_access VALUES (?,?,1) ON CONFLICT DO NOTHING', (uid, encoded)).rowcount
+                if not changed:
+                    abort(409, 'Права уже изменены. Открой настройки заново')
+                version += 1
+                q("DELETE FROM sessions WHERE user_id=?", (uid,))
+                audit(q, g.user['login'], 'Изменение прав сотрудника',
+                      f"{target['name']} · {uid} · {encoded}")
+        return jsonify(access=access, revision=version, sections=SECTIONS, actions=ACTIONS)
+
     @app.get('/api/users')
     def users():
-        admin()
+        require_owner()
         with db() as q:
             rows = q('SELECT * FROM users WHERE id NOT IN (SELECT user_id FROM deleted_users) ORDER BY login').fetchall()
         return jsonify(users=[public_user(u) for u in rows])
 
     @app.post('/api/users')
     def add_user():
-        admin()
+        require_owner()
         data = request.get_json() or {}
         login, display = valid_login(data.get('login')), name(data.get('name'))
         role = data.get('role','member')
@@ -729,7 +791,7 @@ def create_app(config=None):
 
     @app.patch('/api/users/<uid>')
     def edit_user(uid):
-        admin()
+        require_owner()
         data = request.get_json() or {}
         with db() as q:
             q('UPDATE users SET active=active WHERE id=?', (g.user['id'],))
@@ -763,7 +825,7 @@ def create_app(config=None):
 
     @app.delete('/api/users/<uid>')
     def delete_user(uid):
-        admin()
+        require_owner()
         with db() as q:
             q('UPDATE users SET active=active WHERE id=?', (g.user['id'],))
             target = q('SELECT * FROM users WHERE id=? AND id NOT IN (SELECT user_id FROM deleted_users)', (uid,)).fetchone()
@@ -785,7 +847,8 @@ def create_app(config=None):
     def log():
         admin()
         with db() as q:
-            rows=q('SELECT * FROM audit ORDER BY created DESC LIMIT 200').fetchall()
+            rows=q('SELECT * FROM audit WHERE (?=1 OR action<>?) ORDER BY created DESC LIMIT 200',
+                   (int(g.user['role'] == 'owner'), 'Изменение прав сотрудника')).fetchall()
         return jsonify(events=[dict(r) for r in rows])
 
     def dadata_suggestions(query, path, rate_key):

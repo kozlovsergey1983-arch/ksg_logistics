@@ -1,5 +1,15 @@
 let currentUser=null,csrf='',revision=0,busy=false,usersCache=[];
 const roles={owner:'Главный администратор',admin:'Администратор',member:'Сотрудник'};
+let staffAccess=null;
+const staffSectionsByPage={
+ 'Обзор':['overview'], 'Грузы и перевозчики':['cargo','leads','calculation'],
+ 'Сделки':['deals'], 'Контрагенты':['partners'], 'Проверка':['verification'],
+ 'Задачи и звонки':['tasks'], 'Календарь':['calendar'], 'Документы':['documents'],
+ 'Договоры':['contracts'], 'Мессенджер':['chat'], 'Заметки':['notes'], 'Шаблоны':['templates'],
+};
+function canOpen(...sections){return !staffAccess||sections.some(section=>staffAccess.sections.includes(section))}
+function canAct(action){return !staffAccess||staffAccess.actions.includes(action)&&canOpen(action.split('.')[0])}
+function canOpenPage(name){return name==='Пользователи'?currentUser?.role==='owner':canOpen(...(staffSectionsByPage[name]||[]))}
 async function api(path,method='GET',data){
  const res=await fetch('/api'+path,{method,credentials:'same-origin',headers:{'Content-Type':'application/json','X-CSRF-Token':csrf},body:data===undefined?undefined:JSON.stringify(data)});
  const result=res.status===204?{}:await res.json();
@@ -7,7 +17,7 @@ async function api(path,method='GET',data){
 }
 function authCard(html){document.body.classList.add('locked');$('#authScreen').innerHTML=`<div class="authcard"><div class="authbrand">КСГ <small>РАБОЧЕЕ МЕСТО КОМАНДЫ</small></div>${html}</div>`;}
 function loginScreen(){authCard(`<h1>Вход в рабочее место</h1><p>Введи учётные данные, полученные от администратора.</p><form onsubmit="signIn(this);return false"><label>Логин<input name="login" required autocomplete="username" maxlength="100" autofocus></label><label>Пароль<input name="password" required type="password" autocomplete="current-password" maxlength="256"></label><p id="authError" role="alert"></p><button class="primary">Войти</button></form><p class="authhint">Забыл пароль? Обратись к администратору своей команды.</p>`)}
-async function boot(){try{const r=await api('/session');csrf=r.csrf;currentUser=r.user;workspaceMenuOrder=r.menuOrder??null;document.body.dataset.mobileMember=r.mobileMember?'yes':'';document.body.dataset.aiLogistics=r.aiLogistics?'enabled':'';document.body.dataset.aiWebSearch=r.aiWebSearch?'enabled':'';document.body.dataset.aiPublicTariffs=r.aiPublicTariffs?'enabled':'';document.body.dataset.aiPaidSearch=r.aiPaidSearch?'enabled':'';if(!currentUser)return loginScreen();if(currentUser.must_change)return passwordScreen(true);await loadState();document.body.classList.remove('locked');$('#authScreen').innerHTML='';accountBar();render();resumeNativePartnerCall();resumeLeadNotification()}catch(e){authCard(`<h1>Нет соединения</h1><p>${esc(e.message)}</p><button onclick="boot()">Повторить</button>`)}}
+async function boot(){try{const r=await api('/session');csrf=r.csrf;currentUser=r.user;staffAccess=r.access??null;workspaceMenuOrder=r.menuOrder??null;document.body.dataset.mobileMember=r.mobileMember?'yes':'';document.body.dataset.aiLogistics=r.aiLogistics?'enabled':'';document.body.dataset.aiWebSearch=r.aiWebSearch?'enabled':'';document.body.dataset.aiPublicTariffs=r.aiPublicTariffs?'enabled':'';document.body.dataset.aiPaidSearch=r.aiPaidSearch?'enabled':'';if(!currentUser)return loginScreen();if(currentUser.must_change)return passwordScreen(true);await loadState();document.body.classList.remove('locked');$('#authScreen').innerHTML='';accountBar();render();resumeNativePartnerCall();resumeLeadNotification()}catch(e){authCard(`<h1>Нет соединения</h1><p>${esc(e.message)}</p><button onclick="boot()">Повторить</button>`)}}
 async function signIn(f){const b=f.querySelector('button');b.disabled=true;try{const r=await api('/login','POST',values(f));csrf=r.csrf;currentUser=r.user;workspaceMenuOrder=r.menuOrder??null;document.body.dataset.mobileMember=r.mobileMember?'yes':'';await boot()}catch(e){$('#authError').textContent=e.message;b.disabled=false}}
 function passwordScreen(required=false){if($('#modal').open)closeModal();authCard(`<h1>${required?'Смени временный пароль':'Смена пароля'}</h1><p>Пароль от 12 символов. После смены войди заново.</p><form onsubmit="changePassword(this);return false"><label>Текущий пароль<input name="old" type="password" autocomplete="current-password" required maxlength="256"></label><label>Новый пароль<input name="password" type="password" autocomplete="new-password" minlength="12" maxlength="256" required></label><label>Повтори новый пароль<input name="confirm" type="password" autocomplete="new-password" minlength="12" maxlength="256" required></label><p id="authError" role="alert"></p><button class="primary">Сохранить пароль</button></form><button onclick="signOut()">Выйти</button>${required?'':'<button onclick="boot()">Отмена</button>'}`)}
 async function changePassword(f){const v=values(f);if(v.password!==v.confirm){$('#authError').textContent='Пароли не совпадают';return}const b=f.querySelector('button');b.disabled=true;try{await api('/password','POST',v);await boot();toast('Пароль изменён. Войди с новым паролем')}catch(e){$('#authError').textContent=e.message;b.disabled=false}}
@@ -24,19 +34,73 @@ async function loadState(){
 }
 async function refreshWorkspace(){if(busy)return;try{await loadState();if(page==='Пользователи')await usersPage();else render();toast('Данные обновлены')}catch(e){toast(e.message)}}
 async function persist(candidate){if(busy){toast('Дождись сохранения предыдущего изменения');return false}busy=true;document.body.classList.add('saving');$('#syncStatus').textContent='Сохранение…';try{const r=await api('/state','PUT',{data:candidate,revision});db=r.data||candidate;revision=r.revision;$('#syncStatus').textContent='Сохранено в общей базе · версия '+revision;return true}catch(e){$('#syncStatus').textContent='Не сохранено';if(e.status===409){await loadState();alert('Другой сотрудник уже изменил базу. Твоё изменение НЕ записано. Проверь обновлённые данные, затем повтори изменение. В открытой форме текст сохранён.')}else toast(e.message);return false}finally{busy=false;document.body.classList.remove('saving')}}
-async function usersPage(){if(!currentUser||currentUser.role==='member')return;page='Пользователи';render();try{const [r,a]=await Promise.all([api('/users'),api('/audit')]);usersCache=r.users;$('#app').innerHTML=heading('Пользователи и доступ','Все активные сотрудники работают с общей базой. Управление доступом — у администраторов.',addbtn('Добавить пользователя','userForm()'))+`<section class="panel"><div class="tablewrap"><table><thead><tr><th>ИМЯ / ЛОГИН</th><th>РОЛЬ</th><th>СТАТУС</th><th></th></tr></thead><tbody>${r.users.map(u=>`<tr><td><strong>${esc(u.name)}</strong><small>${esc(u.login)}</small></td><td>${roles[u.role]}</td><td><span class="badge ${u.active?'':'gray'}">${u.active?'Активен':'Отключён'}</span>${u.must_change?'<small>Нужна смена пароля</small>':''}</td><td>${u.role!=='owner'&&u.id!==currentUser.id&&(currentUser.role==='owner'||u.role==='member')?`<button onclick="userForm('${u.id}')">Управлять</button>`:'—'}</td></tr>`).join('')}</tbody></table></div></section><section class="panel"><h2>Журнал действий</h2><p>Последние 200 событий: входы, изменения базы и доступа.</p>${a.events.map(e=>`<div class="row"><span>${esc(e.actor)} · ${esc(e.action)} ${esc(e.target)}</span><small>${new Date(e.created*1000).toLocaleString('ru-RU',{timeZone:'Europe/Moscow'})}</small></div>`).join('')||'<p>Пока пусто</p>'}</section>`}catch(e){toast(e.message)}}
+async function usersPage(){if(currentUser?.role!=='owner')return;page='Пользователи';render();try{const [r,a]=await Promise.all([api('/users'),api('/audit')]);usersCache=r.users;$('#app').innerHTML=heading('Пользователи и доступ','Все активные сотрудники работают с общей базой. Управление доступом — у администраторов.',addbtn('Добавить пользователя','userForm()'))+`<section class="panel"><div class="tablewrap"><table><thead><tr><th>ИМЯ / ЛОГИН</th><th>РОЛЬ</th><th>СТАТУС</th><th></th></tr></thead><tbody>${r.users.map(u=>`<tr><td><strong>${esc(u.name)}</strong><small>${esc(u.login)}</small></td><td>${roles[u.role]}</td><td><span class="badge ${u.active?'':'gray'}">${u.active?'Активен':'Отключён'}</span>${u.must_change?'<small>Нужна смена пароля</small>':''}</td><td>${u.role!=='owner'&&u.id!==currentUser.id&&(currentUser.role==='owner'||u.role==='member')?`<button onclick="userForm('${u.id}')">Управлять</button>`:'—'}</td></tr>`).join('')}</tbody></table></div></section><section class="panel"><h2>Журнал действий</h2><p>Последние 200 событий: входы, изменения базы и доступа.</p>${a.events.map(e=>`<div class="row"><span>${esc(e.actor)} · ${esc(e.action)} ${esc(e.target)}</span><small>${new Date(e.created*1000).toLocaleString('ru-RU',{timeZone:'Europe/Moscow'})}</small></div>`).join('')||'<p>Пока пусто</p>'}</section>`}catch(e){toast(e.message)}}
 function userForm(id){const u=usersCache.find(x=>x.id===id);const roleOptions=currentUser.role==='owner'?['member','admin']:['member'];show(`<h2>${u?'Управление пользователем':'Новый пользователь'}</h2><form></form>`);
  // Use an explicit form here, so administrator input never enters an inline handler.
  const f=$('#modal form');f.innerHTML=`<div class="formgrid">${field('name','Имя сотрудника',u?.name||'')+field('login','Логин (латиница)',u?.login||'')}
  ${currentUser.role==='owner'?`<label>Роль<select name="role">${roleOptions.map(r=>`<option value="${r}" ${u?.role===r?'selected':''}>${roles[r]}</option>`).join('')}</select></label>`:''}
  ${u?`<label>Доступ<select name="active"><option value="true" ${u.active?'selected':''}>Активен</option><option value="false" ${!u.active?'selected':''}>Отключён</option></select></label>`:''}
  <label>${u?'Новый временный пароль (необязательно)':'Временный пароль'}<input name="password" type="password" autocomplete="new-password" minlength="12" maxlength="256" ${u?'':'required'}></label></div><p>Передай временный пароль сотруднику лично. При первом входе он заменит его. Сохранение изменений завершает текущие сеансы сотрудника.</p><p id="userError" role="alert"></p><div class="actions"><button type="button" onclick="closeModal()">Отмена</button>${u?'<button type="button" id="deleteUser">Удалить пользователя</button>':''}<button class="primary">Сохранить</button></div>`;
+ if(u?.role==='member'&&currentUser.role==='owner'){
+  const rights=document.createElement('button');
+  rights.type='button';
+  rights.textContent='Права доступа';
+  rights.onclick=()=>staffPermissionsForm(u);
+  f.querySelector('.actions').prepend(rights);
+ }
  if(u)f.querySelector('#deleteUser').onclick=async()=>{
   if(!confirm(`Удалить пользователя «${u.name}» (${u.login})? Вход будет закрыт. Рабочие записи и история сохранятся.`))return;
   const buttons=f.querySelectorAll('button');buttons.forEach(b=>b.disabled=true);
   try{await api('/users/'+u.id,'DELETE');closeModal();await usersPage();toast('Пользователь удалён')}catch(e){$('#userError').textContent=e.message;buttons.forEach(b=>b.disabled=false)}
  };
  f.onsubmit=async event=>{event.preventDefault();const v=values(f);if(u)v.active=v.active==='true';const b=f.querySelector('.primary');b.disabled=true;try{await api('/users'+(u?'/'+u.id:''),u?'PATCH':'POST',v);closeModal();await usersPage();toast('Пользователь сохранён')}catch(e){$('#userError').textContent=e.message;b.disabled=false}};
+}
+async function staffPermissionsForm(user){
+ const endpoint='/users/'+encodeURIComponent(user.id)+'/access';
+ try{
+  const {access,revision,sections,actions}=await api(endpoint);
+  const checkbox=(kind,key,label,checked,section)=>`<label class="access-check">
+   <input type="checkbox" name="${kind}" value="${key}" ${checked?'checked':''} data-section="${section}">${esc(label)}
+  </label>`;
+  show(`<h2>Права доступа · ${esc(user.name)}</h2><form>
+   <div class="access-columns">
+    <fieldset><legend>Разделы CRM</legend>${Object.entries(sections).map(([key,label])=>
+     checkbox('section',key,label,access.sections.includes(key),key)).join('')}</fieldset>
+    <fieldset><legend>Дополнительные действия</legend>${Object.entries(sections).map(([section,label])=>{
+     const entries=Object.entries(actions).filter(([,entry])=>entry[0]===section);
+     return entries.length?`<h3>${esc(label)}</h3>${entries.map(([key,[,title]])=>
+      checkbox('action',key,title,access.actions.includes(key),section)).join('')}`:'';
+    }).join('')}</fieldset>
+   </div><p role="alert" id="staffAccessError"></p>
+   <div class="actions"><button type="button" id="staffAccessBack">Назад</button><button class="primary">Сохранить</button></div></form>`);
+  const editor=$('#modal form');
+  const sectionInputs=[...editor.querySelectorAll('[name=section]')];
+  const actionInputs=[...editor.querySelectorAll('[name=action]')];
+  const update=()=>{
+   const open=sectionInputs.filter(input=>input.checked).map(input=>input.value);
+   for(const input of actionInputs){
+    input.disabled=!open.includes(input.dataset.section);
+    if(input.disabled)input.checked=false;
+   }
+   const view=actionInputs.find(input=>input.value==='deals.view_all');
+   const edit=actionInputs.find(input=>input.value==='deals.edit_all');
+   if(!view.checked){edit.checked=false;edit.disabled=true;}
+  };
+  editor.onchange=update;
+  update();
+  $('#staffAccessBack').onclick=()=>userForm(user.id);
+  editor.onsubmit=async event=>{
+   event.preventDefault();
+   const button=editor.querySelector('.primary');
+   button.disabled=true;
+   const data=new FormData(editor);
+   try{
+    await api(endpoint,'PUT',{revision,sections:data.getAll('section'),actions:data.getAll('action')});
+    closeModal();
+    toast('Права сотрудника сохранены');
+   }catch(error){$('#staffAccessError').textContent=error.message;button.disabled=false}
+  };
+ }catch(error){toast(error.message)}
 }
 setInterval(async()=>{if(!currentUser||currentUser.must_change||busy||partnerWorkBusy||$('#modal').open||page==='Пользователи'||['INPUT','TEXTAREA','SELECT'].includes(document.activeElement.tagName))return;try{if(page==='Документы'){await loadDocuments();return}const old=revision;await loadState();if(old!==revision)render()}catch{ /* Keep current data; saving will report connection failures. */ }},30000);
 boot();

@@ -323,3 +323,11 @@ dialog:has(.route-viewer){width:1100px;max-width:95vw}.route-map{width:100%;heig
 @media (max-width: 620px) {
  .route-card-tools { justify-content: flex-start; }
 }
+
+.access-columns { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:12px; }
+.access-columns fieldset { min-width:0; border:1px solid #d5e0e8; border-radius:10px; padding:12px; }
+.access-columns legend, .access-columns h3 { font-weight:700; color:#20364a; }
+.access-columns h3 { font-size:.9rem; margin:12px 0 3px; }
+#modal .access-check { display:flex; flex-direction:row; align-items:center; gap:8px; padding:4px 0; }
+#modal .access-check input { width:16px; height:16px; flex:none; }
+@media (max-width:620px) { .access-columns { grid-template-columns:1fr; } }

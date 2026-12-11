@@ -7,7 +7,7 @@ const logisticsVatModes = {none: 'Без НДС', included: 'НДС включё
 const logisticsPayments = {on_delivery: 'По факту', prepaid: 'Предоплата', deferred: 'Отсрочка'};
 
 function logisticsEnabled(){
- return document.body.dataset.aiLogistics === 'enabled';
+ return canOpen('calculation')&&document.body.dataset.aiLogistics === 'enabled';
 }
 
 function logisticsSelect(name, title, choices){
@@ -31,10 +31,10 @@ function cargoTabs(withCalculator){
  const active=tab=>((viewingLeads?'leads':calculation?'calculation':kind)===tab?'active':'');
  if(withCalculator)queueMicrotask(refreshLeadCount);
  return `<div class="tabs" aria-label="Грузы и перевозчики">
-  <button type="button" data-cargo-tab="cargo" class="${active('cargo')}" onclick="setCargoTab('cargo')">Грузы</button>
-  <button type="button" data-cargo-tab="truck" class="${active('truck')}" onclick="setCargoTab('truck')">Перевозчики / машины</button>
+  ${canOpen('cargo')?`<button type="button" data-cargo-tab="cargo" class="${active('cargo')}" onclick="setCargoTab('cargo')">Грузы</button>
+  <button type="button" data-cargo-tab="truck" class="${active('truck')}" onclick="setCargoTab('truck')">Перевозчики / машины</button>`:''}
   ${withCalculator&&logisticsEnabled()?`<button type="button" data-cargo-tab="calculation" class="${active('calculation')}" onclick="setCargoTab('calculation')">Расчёт рейса</button>`:''}
-  ${withCalculator?`<button type="button" data-cargo-tab="leads" class="${active('leads')}" onclick="openLeadQueue()">Входящие заявки <span class="lead-tab-count" id="leadTabCount" hidden></span></button>`:''}
+  ${withCalculator&&canOpen('leads')?`<button type="button" data-cargo-tab="leads" class="${active('leads')}" onclick="openLeadQueue()">Входящие заявки <span class="lead-tab-count" id="leadTabCount" hidden></span></button>`:''}
  </div>`;
 }
 

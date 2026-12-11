@@ -8,6 +8,8 @@ import uuid
 
 from flask import abort, g, jsonify, request
 
+from crm_access import action_allowed, require_action, require_section
+
 LEAD_PATH = '/api/lead'
 SITE_ORIGINS = {'https://ksg-logistics.ru', 'https://www.ksg-logistics.ru'}
 LEAD_ID = r'[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}'
@@ -95,7 +97,7 @@ def register_leads(app, db, audit):
 
     def present_lead(row):
         payload = json.loads(row['payload'])
-        if g.user['role'] == 'member' and row['assignee'] != g.user['id']:
+        if not action_allowed('leads.view_all') and row['assignee'] != g.user['id']:
             for key in ('name', 'phone', 'email'):
                 payload.pop(key, None)
         return {**payload, 'id': row['id'], 'created': row['created'], 'assignee': row['assignee'],
@@ -132,13 +134,13 @@ def register_leads(app, db, audit):
                 LEFT JOIN users u ON u.id=l.assignee WHERE l.id=?""", (identifier,)).fetchone()
         if not row:
             abort(404, 'Заявка не найдена')
-        if g.user['role'] == 'member' and row['assignee'] not in (None, g.user['id']):
+        if not action_allowed('leads.view_all') and row['assignee'] not in (None, g.user['id']):
             return jsonify(assigned=True, responsible=row['responsible'])
         return jsonify(lead=present_lead(row))
 
     @app.get('/api/leads')
     def list_leads():
-        admin = g.user['role'] != 'member'
+        admin = action_allowed('leads.view_all')
         view = request.args.get('view', 'queue')
         if view not in ('queue', 'mine', 'all'):
             abort(400)
@@ -167,12 +169,14 @@ def register_leads(app, db, audit):
         admin = g.user['role'] != 'member'
         if type(version) is not int or action not in ('claim', 'assign', 'convert'):
             abort(400)
-        if action == 'assign' and not admin:
-            abort(403)
+        if action == 'assign':
+            require_action('leads.assign')
         with db() as q:
             lead = q('SELECT * FROM website_leads WHERE id=?', (identifier,)).fetchone()
-            if not lead or (not admin and lead['assignee'] not in (None, actor)):
+            if not lead or (action != 'assign' and not admin and lead['assignee'] not in (None, actor)):
                 abort(409, 'Заявка уже недоступна. Обнови очередь')
+            if action == 'convert':
+                require_section('deals')
             if action == 'convert' and lead['deal_id']:
                 return jsonify(dealId=lead['deal_id'])
             if lead['deal_id'] or lead['version'] != version:

@@ -8,6 +8,8 @@ import uuid
 from flask import abort, g, jsonify, request, send_file
 
 MAX_FILE_BYTES = 4 * 1024 * 1024
+from crm_access import action_allowed, require_action
+
 DOCUMENT_SCHEMA = [
     'CREATE TABLE IF NOT EXISTS document_state (id INTEGER PRIMARY KEY, revision INTEGER NOT NULL)',
     'INSERT INTO document_state VALUES (1,0) ON CONFLICT(id) DO NOTHING',
@@ -45,7 +47,7 @@ def preview_mimetype(filename, content):
 
 def register_documents(app, db, audit, admin):
     def is_admin():
-        return g.user['role'] in ('owner', 'admin')
+        return action_allowed('documents.moderate')
 
     def claim_revision(q, revision):
         if type(revision) is not int:
@@ -86,7 +88,7 @@ def register_documents(app, db, audit, admin):
             revision = int(request.form.get('revision', ''))
         except ValueError:
             abort(400, 'Обнови список документов перед загрузкой')
-        status = 'approved' if is_admin() else 'pending'
+        status = 'approved' if action_allowed('documents.publish') else 'pending'
         did = str(uuid.uuid4())
         with db() as q:
             claim_revision(q, revision)
@@ -121,7 +123,7 @@ def register_documents(app, db, audit, admin):
 
     @app.post('/api/documents/<did>/moderate')
     def documents_moderate(did):
-        admin()
+        require_action('documents.moderate')
         payload = request.get_json()
         action, revision = payload.get('action'), payload.get('revision')
         reason = payload.get('reason', '')

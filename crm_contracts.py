@@ -18,6 +18,8 @@ from lxml import etree
 from crm_deals import visible_deals
 from crm_workspace import MOSCOW
 
+from crm_access import require_action, require_section
+
 CONTRACT_SCHEMA = [
     'CREATE TABLE IF NOT EXISTS contract_templates (id TEXT PRIMARY KEY, name TEXT NOT NULL, content BYTEA NOT NULL)',
     'CREATE TABLE IF NOT EXISTS contract_sequence (year INTEGER PRIMARY KEY, value INTEGER NOT NULL)',
@@ -182,7 +184,7 @@ def register_contracts(app, db, admin, audit):
 
     def member_deal_ids(q):
         workspace = json.loads(q('SELECT data FROM workspace WHERE id=1').fetchone()['data'])
-        return {row['id'] for row in visible_deals(workspace['deals'], g.user)}
+        return {row['id'] for row in visible_deals(workspace['deals'], g.user) if row.get('assigneeId') == g.user['id']}
 
     @app.get('/api/contracts')
     def registry():
@@ -206,6 +208,8 @@ def register_contracts(app, db, admin, audit):
 
     @app.post('/api/contracts')
     def generate():
+        require_action('contracts.create')
+        require_section('partners')
         data = request.json
         template, partner, deal = (data.get(k, '') for k in ('template', 'partner', 'deal'))
         sender_id, recipient_id = (data.get(k, '') for k in ('sender', 'recipient'))
@@ -230,7 +234,8 @@ def register_contracts(app, db, admin, audit):
                     abort(409, f'{label}: выбери действующую карточку контрагента')
                 additional_parties.append((prefix, label, party))
             linked_deal = next((d for d in visible_deals(workspace['deals'], g.user) if d['id'] == deal), None)
-            if not tpl or not counterparty or (deal and not linked_deal):
+            if not tpl or not counterparty or (deal and (not linked_deal or (
+                    g.user['role'] == 'member' and linked_deal.get('assigneeId') != g.user['id']))):
                 abort(404, 'Шаблон, контрагент или сделка не найдены')
             if counterparty.get('archived') or counterparty.get('deletionRequested'):
                 abort(409, 'Контрагент находится в архиве')
@@ -267,11 +272,15 @@ def register_contracts(app, db, admin, audit):
 
     @app.patch('/api/contracts/<cid>')
     def update_status(cid):
-        admin()
+        require_action('contracts.status')
         status, expected = request.json.get('status'), request.json.get('expected')
         if status not in STATUSES or expected not in STATUSES:
             abort(400)
         with db() as q:
+            if g.user['role'] == 'member':
+                row = q('SELECT deal FROM contracts WHERE id=?', (cid,)).fetchone()
+                if not row or (row['deal'] and row['deal'] not in member_deal_ids(q)):
+                    abort(404, 'Договор не найден')
             if not q('UPDATE contracts SET status=? WHERE id=? AND status=?', (status, cid, expected)).rowcount:
                 abort(409, 'Статус изменился. Обнови реестр')
             audit(q, g.user['login'], 'Статус договора', cid + ' · ' + status)

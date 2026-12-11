@@ -96,8 +96,9 @@ def dispatch(db, client, endpoint, now):
         q('DELETE FROM push_devices WHERE session_hash NOT IN (SELECT token FROM sessions WHERE expires>?)',
           (now,))
         q('DELETE FROM push_deliveries WHERE sent<?', (now - 172800,))
-        devices = q("""SELECT d.*,s.user_id,u.role FROM push_devices d
+        devices = q("""SELECT d.*,s.user_id,u.role,a.data AS access FROM push_devices d
                     JOIN sessions s ON s.token=d.session_hash JOIN users u ON u.id=s.user_id
+                    LEFT JOIN staff_access a ON a.user_id=u.id
                     WHERE s.expires>? AND u.active=1 AND u.must_change=0""", (now,)).fetchall()
         if not devices:
             return
@@ -119,9 +120,14 @@ def dispatch(db, client, endpoint, now):
                     SELECT 1 FROM lead_push_preferences WHERE user_id=?))))
                 ORDER BY e.created""",
                       (max(device['registered'] // 1000, now - 900), user, device['role'], user)).fetchall()
-        events = [('chat', 'chat:' + message['id'], None) for message in messages]
-        events.extend(('task', event, None) for assignee, event in tasks if user == assignee)
-        events.extend(('lead', f"lead:{row['lead_id']}:{row['version']}", row) for row in leads)
+        sections = json.loads(device['access'])['sections'] if device['role'] == 'member' and device['access'] else None
+        events = []
+        if sections is None or 'chat' in sections:
+            events.extend(('chat', 'chat:' + message['id'], None) for message in messages)
+        if sections is None or {'tasks', 'calendar'}.intersection(sections):
+            events.extend(('task', event, None) for assignee, event in tasks if user == assignee)
+        if sections is None or 'leads' in sections:
+            events.extend(('lead', f"lead:{row['lead_id']}:{row['version']}", row) for row in leads)
         for kind, event, lead in events:
             with db() as q:
                 current = q("""SELECT 1 FROM push_devices d

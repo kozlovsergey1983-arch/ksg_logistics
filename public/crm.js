@@ -463,7 +463,7 @@ async function pollCrm() {
     }
     backgroundBusy = true;
     try {
-        const unread = await api('/chat/unread');
+        const unread = canOpen('chat') ? await api('/chat/unread') : {conversations:[]};
         if (currentUser?.id !== actor) return;
         const count = unread.conversations.reduce((sum, peer) => sum + peer.count, 0);
         showChatNavCount(count);
