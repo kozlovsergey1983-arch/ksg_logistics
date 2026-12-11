@@ -331,3 +331,9 @@ dialog:has(.route-viewer){width:1100px;max-width:95vw}.route-map{width:100%;heig
 #modal .access-check { display:flex; flex-direction:row; align-items:center; gap:8px; padding:4px 0; }
 #modal .access-check input { width:16px; height:16px; flex:none; }
 @media (max-width:620px) { .access-columns { grid-template-columns:1fr; } }
+
+#staffPresence { list-style:none; padding:0; margin:0; }
+#staffPresence li { display:flex; flex-wrap:wrap; justify-content:space-between; align-items:center; gap:8px; padding:10px 0; border-top:1px solid #e5ecf2; }
+#staffPresence small { display:block; margin-top:3px; color:#526579; }
+.staff-presence-state { padding:3px 8px; border-radius:12px; background:#edf1f5; color:#40566c; }
+.staff-presence-state.is-online { background:#e2f5eb; color:#17643e; }

@@ -46,6 +46,42 @@ function openLeadQueue(view='queue'){
  render();
 }
 
+const presenceDate=new Intl.DateTimeFormat('ru-RU',{
+ timeZone:'Europe/Moscow',dateStyle:'short',timeStyle:'short'
+});
+let presencePingPending=false, presenceListPending=false;
+async function updateStaffPresence(){
+ if(!currentUser||currentUser.must_change||document.hidden)return;
+ if(!presencePingPending){
+  presencePingPending=true;
+  api('/presence','POST',{}).catch(()=>{}).finally(()=>{presencePingPending=false});
+ }
+ await loadStaffPresence();
+}
+async function loadStaffPresence(){
+ const list=$('#staffPresence');
+ if(!list||presenceListPending||document.hidden)return;
+ presenceListPending=true;
+ const actor=currentUser?.id;
+ try{
+  const {staff}=await api('/overview/presence');
+  if(currentUser?.id!==actor||!list.isConnected)return;
+  $('#staffOnlineCount').textContent=staff.filter(person=>person.online).length;
+  list.innerHTML=staff.length?staff.map(person=>`<li>
+   <div><strong>${esc(person.name)}</strong><small>${person.lastSeen==null?'Пока нет данных':
+    'Последний раз · '+presenceDate.format(person.lastSeen*1000)+' МСК'}</small></div>
+   <span class="staff-presence-state ${person.online?'is-online':''}">${person.online?'В сети':'Не в сети'}</span>
+  </li>`).join(''):'<li>Активных сотрудников пока нет.</li>';
+ }catch(error){
+  if(list.isConnected)list.innerHTML='<li>Не удалось обновить статусы.</li>';
+ }finally{
+  presenceListPending=false;
+  if(!list.isConnected&&$('#staffPresence'))loadStaffPresence();
+ }
+}
+document.addEventListener('visibilitychange',updateStaffPresence);
+setInterval(updateStaffPresence,30000);
+
 function overview(root){
  const due=db.calls.filter(c=>!c.done&&c.date&&c.date<=today()&&callInQueue(c));
  root.innerHTML=heading('Обзор','Заявки и задачи на сегодня')+`<div class="stats">
@@ -55,7 +91,12 @@ function overview(root){
   </div><section class="panel"><div class="sectionhead"><h2>Ближайшие дела</h2><button onclick="go('Календарь')">Календарь →</button></div>
   ${due.sort((a,b)=>(a.date+a.time).localeCompare(b.date+b.time)).slice(0,5).map(c=>`<div class="row"><div><strong>${esc(c.name)}</strong>
    <small>${esc(c.date)} · ${esc(c.time)}${c.date<today()?' · Просрочена':''}</small></div>
-   <button onclick="go('Задачи и звонки')">К задачам</button></div>`).join('')||'<p>На сегодня дел нет.</p>'}</section>`;
+   <button onclick="go('Задачи и звонки')">К задачам</button></div>`).join('')||'<p>На сегодня дел нет.</p>'}</section>
+  ${currentUser.role!=='member'?`<section class="panel staff-presence">
+   <div class="sectionhead"><h2>Сотрудники онлайн</h2><span class="badge" id="staffOnlineCount" aria-label="Количество сотрудников в сети">…</span></div>
+   <ul id="staffPresence"><li>Загрузка…</li></ul>
+  </section>`:''}`;
+ loadStaffPresence();
  const pending=$('#leadQueueCount'), mine=$('#leadMineCount');
  if(!pending)return;
  api('/leads/counts').then(({counts})=>{
