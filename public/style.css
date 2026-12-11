@@ -200,3 +200,126 @@ dialog:has(.route-viewer){width:1100px;max-width:95vw}.route-map{width:100%;heig
  font-size: 12px;
  text-align: center;
 }
+
+/* Workspace cards */
+#app {
+ --card-line: #d7e1ea;
+ --card-muted: #526579;
+ --tone-blue: #1d59aa;
+ --tone-blue-bg: #eaf2ff;
+ --tone-amber: #805100;
+ --tone-amber-bg: #fff3d8;
+ --tone-purple: #6439a5;
+ --tone-purple-bg: #f2eaff;
+ --tone-teal: #006c61;
+ --tone-teal-bg: #e1f6f1;
+}
+.tabs [data-cargo-tab], .board [data-stage-tone] {
+ --tone-ink: var(--tone-teal);
+ --tone-bg: var(--tone-teal-bg);
+ --tone-line: #079b90;
+}
+.tabs [data-cargo-tab="truck"], .board [data-stage-tone="0"] {
+ --tone-ink: var(--tone-blue); --tone-bg: var(--tone-blue-bg); --tone-line: #377cdb;
+}
+.tabs [data-cargo-tab="leads"], .board [data-stage-tone="1"] {
+ --tone-ink: var(--tone-amber); --tone-bg: var(--tone-amber-bg); --tone-line: #e09a25;
+}
+.tabs [data-cargo-tab="calculation"], .board [data-stage-tone="2"] {
+ --tone-ink: var(--tone-purple); --tone-bg: var(--tone-purple-bg); --tone-line: #8d5bd8;
+}
+.board [data-stage-tone="4"] { --tone-ink: #394b61; --tone-bg: #e9eef5; --tone-line: #62788f; }
+.board [data-stage-tone="5"] { --tone-ink: #1b6331; --tone-bg: #e6f5e9; --tone-line: #3a994f; }
+.board [data-stage-tone="6"] { --tone-ink: #992a3c; --tone-bg: #fce9ed; --tone-line: #d85269; }
+.tabs:has([data-cargo-tab]) { gap: 8px; flex-wrap: wrap; }
+.tabs [data-cargo-tab] { color: var(--tone-ink); padding: 9px 12px; border-radius: 8px 8px 0 0; }
+.tabs [data-cargo-tab]:is(.active,:hover) { background: var(--tone-bg); border-bottom-color: var(--tone-line); }
+#app .lead-tab-count { background: #ffe0a2; color: #573300; }
+.board .column[data-stage-tone] {
+ background: var(--tone-bg);
+ border-top: 5px solid var(--tone-line);
+}
+.board [data-stage-tone] > b { color: var(--tone-ink); }
+.board [data-stage-tone] > b .badge { background: #fff; color: var(--tone-ink); }
+.board [data-stage-tone] .card { border-inline-start: 4px solid var(--tone-line); }
+.board .column.deal-drop-target { outline: 3px dashed var(--tone-ink, #087c68); outline-offset: -5px; }
+
+.route-cards { display: grid; gap: 10px; min-width: 0; }
+.route-card {
+ --route-accent: #1b8876;
+ display: grid;
+ grid-template-columns: auto minmax(0, 1fr) auto;
+ align-items: start;
+ gap: 10px 14px;
+ padding: 14px;
+ border: 1px solid var(--card-line);
+ border-inline-start: 4px solid var(--route-accent);
+ border-radius: 12px;
+ background: #fff;
+ content-visibility: auto;
+ contain-intrinsic-block-size: auto 105px;
+}
+.route-card[data-kind="truck"] { --route-accent: #377cdb; }
+.route-card-main { min-width: 0; overflow-wrap: anywhere; }
+.route-card-main > strong, .route-card-price > strong { display: block; font-size: 1.04rem; }
+.route-card-specs { display: flex; flex-wrap: wrap; gap: 4px 8px; margin: 6px 0; }
+.route-card-specs span { background: #eef3f8; color: #374b63; border-radius: 5px; padding: 2px 6px; font-size: .79rem; }
+.route-card-price { text-align: end; }
+.route-card small, .task-card small, .lead-row small { display: block; color: var(--card-muted); }
+.route-card-tools { grid-column: 2 / -1; display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.route-card-tools button { min-height: 36px; }
+.route-card-tools small { margin-right: auto; }
+.route-card input[type=checkbox] { margin: 5px 0 0; }
+.overview-queue { background: var(--tone-amber-bg); }
+.overview-mine { background: var(--tone-teal-bg); }
+.overview-tasks { background: var(--tone-blue-bg); }
+.overview-queue strong { color: var(--tone-amber); }
+.overview-mine strong { color: var(--tone-teal); }
+.overview-tasks strong { color: var(--tone-blue); }
+#app :is(.lead-row,.task-card,.document-row,.contract-card,.timeline-note) {
+ border: 1px solid var(--card-line);
+ border-radius: 10px;
+ background: #fff;
+ padding: 12px;
+ margin-block: 8px;
+}
+#app :is(.lead-state,.file-type) { margin-top: 5px; }
+#app :is(.lead-unassigned,.file-type[data-extension="PDF"],[data-contract-status="Черновик"] select) {
+ color: var(--tone-amber); background: var(--tone-amber-bg);
+}
+#app :is(.lead-assigned,[data-role="Перевозчик"],[data-type="Встреча"],.file-type[data-extension="XLSX"],[data-contract-status="Подписан"] select) {
+ color: var(--tone-teal); background: var(--tone-teal-bg);
+}
+#app :is([data-role="Грузоотправитель"],[data-type="Звонок"],[data-template-type="Письмо"],.file-type) {
+ color: var(--tone-blue); background: var(--tone-blue-bg);
+}
+#app :is([data-role="Оба"],[data-template-type="Звонок"]) { color: var(--tone-purple); background: var(--tone-purple-bg); }
+#app .file-type { margin: 0 8px 0 0; }
+#app .timeline-note { border-inline-start: 4px solid #6b9b93; overflow-wrap: anywhere; }
+#app .calendar-agenda-item { box-shadow: 0 1px 3px #142c4812; }
+#app .chat-dialog { border-radius: 8px; }
+#app .chat-dialog.chat-unread { box-shadow: inset 3px 0 #087c68; }
+.trip-rate-cards { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 8px; margin-block: 12px; }
+.trip-rate-cards > div { background: #eef3fa; border-radius: 10px; padding: 10px; }
+.trip-rate-cards > div:last-child { background: #e5f4ef; }
+.trip-rate-cards strong { display: block; margin-top: 4px; overflow-wrap: anywhere; }
+@media (max-width: 620px) {
+ .route-card { grid-template-columns: auto minmax(0,1fr); gap: 8px 10px; padding: 12px; }
+ .route-card-price { grid-column: 2; text-align: start; }
+ .route-card-tools { grid-column: 1 / -1; }
+ .route-card-tools small { flex-basis: 100%; }
+ .trip-rate-cards { grid-template-columns: repeat(auto-fit,minmax(115px,1fr)); }
+}
+.task-status-filters { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 12px; }
+.task-status-filters button[aria-pressed="true"] { background: #e1f6f1; color: #006c61; border-color: #087c68; }
+.task-card { gap: 10px; flex-wrap: wrap; }
+#app .document-description { min-width: 0; overflow-wrap: anywhere; }
+.route-card-specs span:first-child { color: #145d77; background: #e8f4f8; }
+.route-card-tools { justify-content: flex-end; }
+@media (min-width: 1260px) {
+ .route-card { grid-template-columns: auto minmax(0,1fr) auto minmax(240px,auto); align-items: center; }
+ .route-card-tools { grid-column: auto; max-width: 345px; }
+}
+@media (max-width: 620px) {
+ .route-card-tools { justify-content: flex-start; }
+}

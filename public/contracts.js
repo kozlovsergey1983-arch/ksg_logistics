@@ -16,7 +16,7 @@ async function loadContractList(target, filter) {
             const status = currentUser.role !== 'member' ?
                 `<select aria-label="Статус" onchange="contractStatus(this,'${c.id}','${c.status}')">${options(contractStatuses.map(s => [s, s]), c.status)}</select>` :
                 `<span class="badge">${esc(c.status)}</span>`;
-            return `<div class="row"><div><strong>${esc(c.number)} · ${esc(c.snapshot['partner.name'])}</strong>
+            return `<div class="row contract-card" data-contract-status="${esc(c.status)}"><div><strong>${esc(c.number)} · ${esc(c.snapshot['partner.name'])}</strong>
                 <p>${esc(c.snapshot.route)} ${esc(c.snapshot.rate)}</p>${status}</div>
                 <div class="actions"><a href="/api/contracts/${c.id}/docx">DOCX ↓</a>
                 <a href="/api/contracts/${c.id}/pdf">PDF ↓</a>${currentUser.role !== 'member' ?

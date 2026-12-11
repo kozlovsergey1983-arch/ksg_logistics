@@ -31,10 +31,10 @@ function cargoTabs(withCalculator){
  const active=tab=>((viewingLeads?'leads':calculation?'calculation':kind)===tab?'active':'');
  if(withCalculator)queueMicrotask(refreshLeadCount);
  return `<div class="tabs" aria-label="Грузы и перевозчики">
-  <button type="button" class="${active('cargo')}" onclick="setCargoTab('cargo')">Грузы</button>
-  <button type="button" class="${active('truck')}" onclick="setCargoTab('truck')">Перевозчики / машины</button>
-  ${withCalculator&&logisticsEnabled()?`<button type="button" class="${active('calculation')}" onclick="setCargoTab('calculation')">Расчёт рейса</button>`:''}
-  ${withCalculator?`<button type="button" class="${active('leads')}" onclick="openLeadQueue()">Входящие заявки <span class="lead-tab-count" id="leadTabCount" hidden></span></button>`:''}
+  <button type="button" data-cargo-tab="cargo" class="${active('cargo')}" onclick="setCargoTab('cargo')">Грузы</button>
+  <button type="button" data-cargo-tab="truck" class="${active('truck')}" onclick="setCargoTab('truck')">Перевозчики / машины</button>
+  ${withCalculator&&logisticsEnabled()?`<button type="button" data-cargo-tab="calculation" class="${active('calculation')}" onclick="setCargoTab('calculation')">Расчёт рейса</button>`:''}
+  ${withCalculator?`<button type="button" data-cargo-tab="leads" class="${active('leads')}" onclick="openLeadQueue()">Входящие заявки <span class="lead-tab-count" id="leadTabCount" hidden></span></button>`:''}
  </div>`;
 }
 
@@ -437,6 +437,11 @@ function renderLogisticsResult({analysis,market}){
  target.innerHTML=`<section class="panel">
    <div class="sectionhead"><div><h2>Экономика рейса</h2><p>${esc(data.from)} → ${esc(data.to)} · ${esc(data.loadingDate)}</p></div>
     <div class="ai-profit ${Number(result.profit)<0?'ai-negative':''}"><small>Потенциальная прибыль</small><strong>${logisticsMoney(result.profit)}</strong></div>
+   </div>
+   <div class="trip-rate-cards">
+    <div><small>Ставка заказчика</small><strong>${logisticsMoney(data.client)}</strong></div>
+    <div><small>Ставка перевозчика</small><strong>${logisticsMoney(data.carrier)}</strong></div>
+    <div><small>Маржа до расходов</small><strong>${logisticsMoney(result.margin)}</strong></div>
    </div>
    <dl class="ai-breakdown">${Object.entries({
     revenue:'Выручка без НДС',carrierCost:'Затраты на перевозчика',margin:'Маржа до расходов',
