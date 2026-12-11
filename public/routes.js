@@ -8,11 +8,13 @@ function routeDistanceText(item){
 }
 function itemRouteInfo(item){
  if(!hasSelectedCities(item)){
-  const distance=item.distanceKm===''||item.distanceKm==null?'':`<small class="route-distance">${Number(item.distanceKm).toLocaleString('ru-RU',{maximumFractionDigits:1})} км</small>`;
-  return `${distance}<small>Нужно уточнить адреса</small><button type="button" class="route-map-button" onclick="itemForm('${item.id}')">Уточнить адреса</button>`;
+  const distance=item.distanceKm===''||item.distanceKm==null?'':Number(item.distanceKm).toLocaleString('ru-RU',{maximumFractionDigits:1})+' км';
+  return {text:distance||'Нужно уточнить адреса',
+   actions:`<button type="button" class="route-map-button" onclick="itemForm('${item.id}')">Уточнить адреса</button>`};
  }
  const error=routeErrors.get(routeKey(item));
- return `<small class="route-distance">${esc(error?'Не удалось рассчитать':routeDistanceText(item))}</small><button type="button" class="route-map-button" onclick="showItemRoute('${item.id}')">Карта</button>${error?` <button type="button" class="route-map-button" onclick="retryItemRoute('${item.id}')">Повторить расчёт</button>`:''}`;
+ return {text:error?'Не удалось рассчитать расстояние':routeDistanceText(item),
+  actions:`<button type="button" class="route-map-button" onclick="showItemRoute('${item.id}')">Карта</button>${error?` <button type="button" class="route-map-button" onclick="retryItemRoute('${item.id}')">Повторить расчёт</button>`:''}`};
 }
 async function estimateRoute(item){
  if(!hasSelectedCities(item))throw Error('Выбери оба адреса с координатами');

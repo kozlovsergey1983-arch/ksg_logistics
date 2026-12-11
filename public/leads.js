@@ -48,9 +48,9 @@ function openLeadQueue(view='queue'){
 function overview(root){
  const due=db.calls.filter(c=>!c.done&&c.date&&c.date<=today()&&callInQueue(c));
  root.innerHTML=heading('Обзор','Заявки и задачи на сегодня')+`<div class="stats">
-  <button class="stat overview-link" onclick="openLeadQueue('queue')"><small>Без ответственного</small><strong id="leadQueueCount">…</strong></button>
-  <button class="stat overview-link" onclick="openLeadQueue('mine')"><small>Мои заявки в работе</small><strong id="leadMineCount">…</strong></button>
-  <button class="stat overview-link" onclick="go('Задачи и звонки')"><small>Задачи на сегодня</small><strong>${due.filter(c=>c.date===today()).length}</strong></button>
+  <button class="stat overview-link overview-queue" onclick="openLeadQueue('queue')"><small>Без ответственного</small><strong id="leadQueueCount">…</strong></button>
+  <button class="stat overview-link overview-mine" onclick="openLeadQueue('mine')"><small>Мои заявки в работе</small><strong id="leadMineCount">…</strong></button>
+  <button class="stat overview-link overview-tasks" onclick="go('Задачи и звонки')"><small>Задачи на сегодня</small><strong>${due.filter(c=>c.date===today()).length}</strong></button>
   </div><section class="panel"><div class="sectionhead"><h2>Ближайшие дела</h2><button onclick="go('Календарь')">Календарь →</button></div>
   ${due.sort((a,b)=>(a.date+a.time).localeCompare(b.date+b.time)).slice(0,5).map(c=>`<div class="row"><div><strong>${esc(c.name)}</strong>
    <small>${esc(c.date)} · ${esc(c.time)}${c.date<today()?' · Просрочена':''}</small></div>
@@ -80,7 +80,7 @@ async function renderLeadQueue(root){
     `<button aria-pressed="${key===leadView}" class="${key===leadView?'active':''}" onclick="openLeadQueue('${key}')">${title}</button>`).join('')}</div>
    ${leads.map((lead,index)=>`<div class="row lead-row"><div><strong>${esc(leadRoute(lead))}</strong>
     <small>${esc(lead.cargo||'Груз не указан')} · ${leadDate(lead.created)} МСК</small>
-    <small>${lead.dealId?'Перенесена в сделку':esc(lead.responsible||'Не назначен')}</small></div>
+    <span class="badge lead-state ${lead.assignee?'lead-assigned':'lead-unassigned'}">${lead.dealId?'Перенесена в сделку':esc(lead.responsible||'Без ответственного')}</span></div>
     <button data-lead="${index}">Открыть →</button></div>`).join('')||'<p>В этом списке пока нет заявок.</p>'}`;
   for(const button of queue.querySelectorAll('[data-lead]')){
    button.onclick=()=>openLeadCard(leads[Number(button.dataset.lead)],admin);
