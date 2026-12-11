@@ -865,12 +865,25 @@ function renderDeals(root) {
  loadDealReport();
 }
 
-function viewDeal(id){
+async function viewDeal(id){
  const deal=db.deals.find(record=>record.id===id);
  if(!deal)return;
+ let assign='';
+ if(canAct('deals.assign')){
+  try{
+   const {users}=await api('/task-assignees');
+   assign=`<label>Ответственный<select id="viewDealOwner">${options([['','Не назначен'],...users.map(user=>[user.id,user.name])],deal.assigneeId||'')}</select></label>
+    <button id="viewDealAssign">Сменить ответственного</button>`;
+  }catch(error){toast(error.message)}
+ }
  show(`<h2>${esc(deal.name)}</h2><p>${esc(deal.status)}</p><p>${esc(deal.loadingAddress)} → ${esc(deal.unloadingAddress)}</p>
   <p>${esc(deal.cargo)}</p><p>Заказчик · ${money(deal.client)}<br>Перевозчик · ${money(deal.carrier)}</p>
-  <button onclick="closeModal()">Закрыть</button>`);
+  ${assign}<button onclick="closeModal()">Закрыть</button>`);
+ const button=$('#viewDealAssign');
+ if(button)button.onclick=()=>{
+  const current=db.deals.find(record=>record.id===id);
+  if(current)put('deals',{...current,assigneeId:$('#viewDealOwner').value});
+ };
 }
 
 function enableDealDragging(board){

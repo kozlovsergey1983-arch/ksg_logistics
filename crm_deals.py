@@ -47,10 +47,11 @@ def update_deals(rows, previous, user, active_users):
         if member and old is not None and row['id'] not in visible:
             abort(403, 'Можно менять только свои сделки')
         if member and old and old.get('assigneeId') != user['id'] and not action_allowed('deals.edit_all'):
-            if row != old:
+            if row == old:
+                result.append(old)
+                continue
+            if not action_allowed('deals.assign') or {**row, 'assigneeId': old.get('assigneeId')} != {**old, 'assigneeId': old.get('assigneeId')}:
                 abort(403, 'Можно редактировать только свои сделки')
-            result.append(old)
-            continue
         if member and not action_allowed('deals.assign'):
             assignee = old.get('assigneeId') if old else user['id']
             if row.get('assigneeId', assignee) != assignee:

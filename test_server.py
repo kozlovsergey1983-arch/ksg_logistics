@@ -113,7 +113,7 @@ class CRMTest(unittest.TestCase):
         initial = self.owner.get(uid).json
         self.assertIn('documents', initial['access']['sections'])
         self.assertEqual(worker.get(uid).status_code, 403)
-        scoped = dict(sections=['deals', 'leads'], actions=['deals.view_all', 'leads.assign'], revision=0)
+        scoped = dict(sections=['deals', 'leads'], actions=['deals.view_all', 'deals.assign', 'leads.assign'], revision=0)
         self.assertEqual(self.post(worker, uid, scoped, 'PUT').status_code, 403)
         self.assertEqual(self.post(self.owner, uid, scoped, 'PUT').status_code, 200)
         self.assertEqual(worker.get('/api/state').status_code, 401)
@@ -141,6 +141,9 @@ class CRMTest(unittest.TestCase):
         fresh = self.owner.get('/api/state').json['data']
         self.assertEqual(fresh['items'][0]['id'], 'private-cargo')
         self.assertEqual(fresh['deals'][0]['name'], 'Командная сделка')
+        view = worker.get('/api/state').json
+        view['data']['deals'][0]['assigneeId'] = worker_id
+        self.assertEqual(self.write(worker, view).status_code, 200)
 
         incoming = dict(requestId='01234567-aaaa-bbbb-cccc-0123456789ab', name='Клиент',
                         phone='+79991234567', **{'from': 'Москва', 'to': 'Тула'})
