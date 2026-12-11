@@ -96,7 +96,7 @@ def dispatch(db, client, endpoint, now):
         q('DELETE FROM push_devices WHERE session_hash NOT IN (SELECT token FROM sessions WHERE expires>?)',
           (now,))
         q('DELETE FROM push_deliveries WHERE sent<?', (now - 172800,))
-        devices = q("""SELECT d.*,s.user_id FROM push_devices d
+        devices = q("""SELECT d.*,s.user_id,u.role FROM push_devices d
                     JOIN sessions s ON s.token=d.session_hash JOIN users u ON u.id=s.user_id
                     WHERE s.expires>? AND u.active=1 AND u.must_change=0""", (now,)).fetchall()
         if not devices:
@@ -111,9 +111,18 @@ def dispatch(db, client, endpoint, now):
                 WHERE m.created>? AND m.recipient IN ('',?) AND m.sender<>?
                 AND NOT EXISTS (SELECT 1 FROM chat_reads r WHERE r.message_id=m.id AND r.user_id=?)
                 ORDER BY m.created""", (max(device['registered'], (now - 900) * 1000), user, user, user)).fetchall()
-        events = [('chat', 'chat:' + message['id']) for message in messages]
-        events.extend(('task', event) for assignee, event in tasks if user == assignee)
-        for kind, event in events:
+            leads = q("""SELECT e.*,l.payload FROM lead_push_events e
+                JOIN website_leads l ON l.id=e.lead_id AND l.version=e.version
+                WHERE e.created>=? AND l.deal_id IS NULL AND
+                (e.recipient=? OR (e.recipient IS NULL AND l.assignee IS NULL AND
+                  (? IN ('owner','admin') OR EXISTS (
+                    SELECT 1 FROM lead_push_preferences WHERE user_id=?))))
+                ORDER BY e.created""",
+                      (max(device['registered'] // 1000, now - 900), user, device['role'], user)).fetchall()
+        events = [('chat', 'chat:' + message['id'], None) for message in messages]
+        events.extend(('task', event, None) for assignee, event in tasks if user == assignee)
+        events.extend(('lead', f"lead:{row['lead_id']}:{row['version']}", row) for row in leads)
+        for kind, event, lead in events:
             with db() as q:
                 current = q("""SELECT 1 FROM push_devices d
                     JOIN sessions s ON s.token=d.session_hash JOIN users u ON u.id=s.user_id
@@ -123,9 +132,17 @@ def dispatch(db, client, endpoint, now):
                             (token, device['session_hash'], int(time.time()), event)).fetchone()
             if not current:
                 continue
-            title, body = TITLES[kind]
+            if lead:
+                payload = json.loads(lead['payload'])
+                title = 'Назначена заявка' if lead['recipient'] else 'Новая заявка'
+                body = ' → '.join(' '.join(payload.get(key, '').split())[:100]
+                                  for key in ('from', 'to') if payload.get(key)) or 'Откройте CRM'
+                extra = {'data': {'leadId': lead['lead_id']}}
+            else:
+                title, body = TITLES[kind]
+                extra = {}
             response = client.post(endpoint, timeout=10, json={'message': {
-                'token': token, 'notification': {'title': title, 'body': body},
+                'token': token, 'notification': {'title': title, 'body': body}, **extra,
                 'android': {'priority': 'high', 'ttl': '300s', 'notification': {
                     'channel_id': 'crm_updates', 'tag': event,
                 }},

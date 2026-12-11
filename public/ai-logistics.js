@@ -29,11 +29,12 @@ let cargoCalculation=false;
 function cargoTabs(withCalculator){
  const calculation=withCalculator&&logisticsEnabled()&&cargoCalculation;
  const active=tab=>((viewingLeads?'leads':calculation?'calculation':kind)===tab?'active':'');
+ if(withCalculator)queueMicrotask(refreshLeadCount);
  return `<div class="tabs" aria-label="Грузы и перевозчики">
   <button type="button" class="${active('cargo')}" onclick="setCargoTab('cargo')">Грузы</button>
   <button type="button" class="${active('truck')}" onclick="setCargoTab('truck')">Перевозчики / машины</button>
   ${withCalculator&&logisticsEnabled()?`<button type="button" class="${active('calculation')}" onclick="setCargoTab('calculation')">Расчёт рейса</button>`:''}
-  ${withCalculator?`<button type="button" class="${active('leads')}" onclick="openLeadQueue()">Входящие заявки</button>`:''}
+  ${withCalculator?`<button type="button" class="${active('leads')}" onclick="openLeadQueue()">Входящие заявки <span class="lead-tab-count" id="leadTabCount" hidden></span></button>`:''}
  </div>`;
 }
 
