@@ -41,6 +41,15 @@ SCHEMA = [
     'CREATE TABLE IF NOT EXISTS workspace_menus (user_id TEXT PRIMARY KEY REFERENCES users(id), data TEXT NOT NULL)',
     'CREATE TABLE IF NOT EXISTS deleted_users (user_id TEXT PRIMARY KEY REFERENCES users(id))',
     'CREATE TABLE IF NOT EXISTS sessions (token TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES users(id), expires BIGINT NOT NULL)',
+    """CREATE TABLE IF NOT EXISTS staff_last_seen (
+        user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+        seen BIGINT NOT NULL
+    )""",
+    """CREATE TABLE IF NOT EXISTS staff_live_sessions (
+        session_hash TEXT PRIMARY KEY REFERENCES sessions(token) ON DELETE CASCADE,
+        seen BIGINT NOT NULL
+    )""",
+    'CREATE INDEX IF NOT EXISTS staff_live_seen ON staff_live_sessions(seen)',
     'CREATE TABLE IF NOT EXISTS workspace (id INTEGER PRIMARY KEY, revision INTEGER NOT NULL, data TEXT NOT NULL)',
     'CREATE TABLE IF NOT EXISTS audit (id TEXT PRIMARY KEY, created BIGINT NOT NULL, actor TEXT NOT NULL, action TEXT NOT NULL, target TEXT NOT NULL)',
     'CREATE TABLE IF NOT EXISTS attempts (login TEXT PRIMARY KEY, count INTEGER NOT NULL, reset BIGINT NOT NULL)',
@@ -338,6 +347,37 @@ def create_app(config=None):
             audit(q, g.user['login'], 'Смена пароля')
         session.clear()
         return jsonify(ok=True)
+
+    @app.post('/api/presence')
+    def presence_ping():
+        now = int(time.time())
+        token = hashlib.sha256(session['token'].encode()).hexdigest()
+        with db() as q:
+            updated = q("""INSERT INTO staff_live_sessions(session_hash,seen)
+                SELECT token,? FROM sessions WHERE token=? AND expires>?
+                ON CONFLICT(session_hash) DO UPDATE SET seen=excluded.seen
+                WHERE staff_live_sessions.seen<=excluded.seen-15""", (now, token, now)).rowcount
+            if updated:
+                q("""INSERT INTO staff_last_seen VALUES (?,?)
+                    ON CONFLICT(user_id) DO UPDATE SET seen=excluded.seen
+                    WHERE staff_last_seen.seen<excluded.seen""", (g.user['id'], now))
+        return '', 204
+
+    @app.get('/api/overview/presence')
+    def overview_presence():
+        admin()
+        now = int(time.time())
+        with db() as q:
+            rows = q("""SELECT u.name, l.seen AS last_seen, CASE WHEN EXISTS (
+                    SELECT 1 FROM sessions s JOIN staff_live_sessions p ON p.session_hash=s.token
+                    WHERE s.user_id=u.id AND s.expires>? AND p.seen>=?
+                ) THEN 1 ELSE 0 END AS online
+                FROM users u LEFT JOIN staff_last_seen l ON l.user_id=u.id
+                WHERE u.active=1 AND u.id<>?
+                ORDER BY online DESC, CASE WHEN l.seen IS NULL THEN 1 ELSE 0 END,
+                         l.seen DESC, u.name, u.id""", (now, now - 75, g.user['id'])).fetchall()
+        return jsonify(staff=[dict(name=row['name'], lastSeen=row['last_seen'],
+                                  online=bool(row['online'])) for row in rows])
 
     @app.get('/api/state')
     def state():

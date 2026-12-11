@@ -99,6 +99,31 @@ class CRMTest(unittest.TestCase):
         self.assertEqual(book.active['B2'].data_type, 's')
         self.assertEqual(book.active.max_row, 3)
 
+    def test_overview_staff_presence_keeps_last_seen_after_logout(self):
+        worker, worker_id = self.ready_member()
+        path = '/api/overview/presence'
+        self.assertEqual(worker.get(path).status_code, 403)
+        self.assertEqual(self.owner.get(path).json['staff'], [
+            {'name': 'Логист', 'online': False, 'lastSeen': None},
+        ])
+        self.assertEqual(self.post(worker, '/api/presence', {}).status_code, 204)
+        staff = self.owner.get(path).json['staff']
+        self.assertTrue(staff[0]['online'])
+        last_seen = staff[0]['lastSeen']
+        self.assertIsInstance(last_seen, int)
+        with self.app.crm_db() as q:
+            q('UPDATE staff_live_sessions SET seen=?', (last_seen - 76,))
+        self.assertFalse(self.owner.get(path).json['staff'][0]['online'])
+        self.assertEqual(self.post(worker, '/api/presence', {}).status_code, 204)
+        self.assertTrue(self.owner.get(path).json['staff'][0]['online'])
+        self.assertEqual(self.post(worker, '/api/logout', {}).status_code, 200)
+        after = self.owner.get(path).json['staff'][0]
+        self.assertFalse(after['online'])
+        self.assertGreaterEqual(after['lastSeen'], last_seen)
+        with self.app.crm_db() as q:
+            q('UPDATE users SET active=0 WHERE id=?', (worker_id,))
+        self.assertEqual(self.owner.get(path).json['staff'], [])
+
     def test_employee_access_blocks_direct_requests_and_keeps_hidden_records(self):
         worker, worker_id = self.ready_member()
         uid = '/api/users/' + worker_id + '/access'
