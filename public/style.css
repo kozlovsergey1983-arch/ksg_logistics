@@ -337,3 +337,11 @@ dialog:has(.route-viewer){width:1100px;max-width:95vw}.route-map{width:100%;heig
 #staffPresence small { display:block; margin-top:3px; color:#526579; }
 .staff-presence-state { padding:3px 8px; border-radius:12px; background:#edf1f5; color:#40566c; }
 .staff-presence-state.is-online { background:#e2f5eb; color:#17643e; }
+.stats .staff-presence { min-width:0; background:#ecf7ef; }
+.staff-presence-heading { display:flex; align-items:center; justify-content:space-between; gap:5px; margin-bottom:5px; }
+.staff-presence-heading h2 { font-size:.86rem; font-weight:600; margin:0; color:#335749; }
+.staff-presence #staffPresence { max-block-size:5.25rem; overflow-y:auto; }
+.staff-presence #staffPresence li { gap:3px 6px; padding:5px 0; border-color:#d6e8df; }
+.staff-presence #staffPresence li > div { min-width:0; overflow-wrap:anywhere; }
+.staff-presence #staffPresence strong { display:block; font-size:.84rem; margin:0; color:#1e2935; }
+.staff-presence #staffPresence small, .staff-presence-state { font-size:.71rem; }
