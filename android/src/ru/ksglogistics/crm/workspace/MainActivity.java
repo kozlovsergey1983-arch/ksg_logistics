@@ -12,6 +12,7 @@ import android.content.ActivityNotFoundException;
 import android.content.Intent;
 import android.graphics.Color;
 import android.net.Uri;
+import android.net.http.SslError;
 import android.os.Bundle;
 import android.os.Environment;
 import android.os.Message;
@@ -20,6 +21,7 @@ import android.view.autofill.AutofillManager;
 import android.webkit.CookieManager;
 import android.webkit.DownloadListener;
 import android.webkit.JsPromptResult;
+import android.webkit.SslErrorHandler;
 import android.webkit.URLUtil;
 import android.webkit.ValueCallback;
 import android.webkit.WebChromeClient;
@@ -58,6 +60,7 @@ public final class MainActivity extends Activity {
         getWindow().setStatusBarColor(Color.rgb(20, 38, 55));
         getWindow().setNavigationBarColor(Color.rgb(20, 38, 55));
 
+        WebView.setWebContentsDebuggingEnabled(false);
         web = new WebView(this);
         web.setBackgroundColor(Color.rgb(245, 248, 250));
         web.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_YES);
@@ -70,6 +73,9 @@ public final class MainActivity extends Activity {
         settings.setJavaScriptEnabled(true);
         settings.setDomStorageEnabled(true);
         settings.setAllowFileAccess(false);
+        settings.setAllowFileAccessFromFileURLs(false);
+        settings.setAllowUniversalAccessFromFileURLs(false);
+        settings.setSafeBrowsingEnabled(true);
         settings.setAllowContentAccess(true);
         settings.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
         settings.setSupportMultipleWindows(true);
@@ -86,6 +92,10 @@ public final class MainActivity extends Activity {
         }
 
         web.setWebViewClient(new WebViewClient() {
+            @Override public void onReceivedSslError(WebView view, SslErrorHandler handler, SslError error) {
+                handler.cancel();
+            }
+
             @Override public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
                 if (!request.isForMainFrame() || isCrm(request.getUrl())) return false;
                 openExternal(request.getUrl());
@@ -200,7 +210,7 @@ public final class MainActivity extends Activity {
     private final class Chrome extends WebChromeClient {
         @Override public boolean onJsPrompt(WebView view, String url, String message,
                         String defaultValue, JsPromptResult result) {
-            if (!isCrm(Uri.parse(url))) return false;
+            if (!isCrm(Uri.parse(url)) || !isCrm(Uri.parse(view.getUrl() == null ? "" : view.getUrl()))) return false;
             if ("ksg-android:dial-partner".equals(message)) {
                 result.confirm(dialPartner(defaultValue) ? "ok" : "");
                 return true;
@@ -257,6 +267,12 @@ public final class MainActivity extends Activity {
                         Message result) {
             if (!userGesture) return false;
             WebView popup = new WebView(MainActivity.this);
+            WebSettings popupSettings = popup.getSettings();
+            popupSettings.setJavaScriptEnabled(false);
+            popupSettings.setAllowFileAccess(false);
+            popupSettings.setAllowContentAccess(false);
+            popupSettings.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
+            popupSettings.setSafeBrowsingEnabled(true);
             popup.setWebViewClient(new WebViewClient() {
                 @Override public boolean shouldOverrideUrlLoading(WebView window, WebResourceRequest request) {
                     if (isCrm(request.getUrl())) web.loadUrl(request.getUrl().toString());
