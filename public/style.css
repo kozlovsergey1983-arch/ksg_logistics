@@ -214,23 +214,23 @@ dialog:has(.route-viewer){width:1100px;max-width:95vw}.route-map{width:100%;heig
  --tone-teal: #006c61;
  --tone-teal-bg: #e1f6f1;
 }
-.tabs [data-cargo-tab], .board [data-stage-tone] {
+.tabs [data-cargo-tab], :is(.board,.mobile-deal-list) [data-stage-tone] {
  --tone-ink: var(--tone-teal);
  --tone-bg: var(--tone-teal-bg);
  --tone-line: #079b90;
 }
-.tabs [data-cargo-tab="truck"], .board [data-stage-tone="0"] {
+.tabs [data-cargo-tab="truck"], :is(.board,.mobile-deal-list) [data-stage-tone="0"] {
  --tone-ink: var(--tone-blue); --tone-bg: var(--tone-blue-bg); --tone-line: #377cdb;
 }
-.tabs [data-cargo-tab="leads"], .board [data-stage-tone="1"] {
+.tabs [data-cargo-tab="leads"], :is(.board,.mobile-deal-list) [data-stage-tone="1"] {
  --tone-ink: var(--tone-amber); --tone-bg: var(--tone-amber-bg); --tone-line: #e09a25;
 }
-.tabs [data-cargo-tab="calculation"], .board [data-stage-tone="2"] {
+.tabs [data-cargo-tab="calculation"], :is(.board,.mobile-deal-list) [data-stage-tone="2"] {
  --tone-ink: var(--tone-purple); --tone-bg: var(--tone-purple-bg); --tone-line: #8d5bd8;
 }
-.board [data-stage-tone="4"] { --tone-ink: #394b61; --tone-bg: #e9eef5; --tone-line: #62788f; }
-.board [data-stage-tone="5"] { --tone-ink: #1b6331; --tone-bg: #e6f5e9; --tone-line: #3a994f; }
-.board [data-stage-tone="6"] { --tone-ink: #992a3c; --tone-bg: #fce9ed; --tone-line: #d85269; }
+:is(.board,.mobile-deal-list) [data-stage-tone="4"] { --tone-ink: #394b61; --tone-bg: #e9eef5; --tone-line: #62788f; }
+:is(.board,.mobile-deal-list) [data-stage-tone="5"] { --tone-ink: #1b6331; --tone-bg: #e6f5e9; --tone-line: #3a994f; }
+:is(.board,.mobile-deal-list) [data-stage-tone="6"] { --tone-ink: #992a3c; --tone-bg: #fce9ed; --tone-line: #d85269; }
 .tabs:has([data-cargo-tab]) { gap: 8px; flex-wrap: wrap; }
 .tabs [data-cargo-tab] { color: var(--tone-ink); padding: 9px 12px; border-radius: 8px 8px 0 0; }
 .tabs [data-cargo-tab]:is(.active,:hover) { background: var(--tone-bg); border-bottom-color: var(--tone-line); }
@@ -360,3 +360,18 @@ body.chat-composing .chat-workspace #chatForm {
  box-shadow:0 -4px 16px #132e2c22;
 }
 body.chat-composing .chat-log { margin-bottom:64px; }
+
+.ksg-mobile .mobile-deal-filters {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin-bottom:12px}
+.ksg-mobile .mobile-deal-filters input {grid-column:1/-1}
+.ksg-mobile .mobile-deal-filters :is(input,select) {margin:0;min-width:0;min-height:44px;font-size:16px}
+.ksg-mobile .mobile-deal-list {display:grid;gap:10px}
+.ksg-mobile .mobile-deal-card {display:grid;justify-items:start;gap:5px;min-width:0;padding:13px;border:1px solid #dce5ec;border-inline-start:4px solid var(--tone-line,#337bc5);border-radius:12px;background:#fff}
+.ksg-mobile .mobile-deal-stage {background:var(--tone-bg);color:var(--tone-ink);font-size:.82rem}
+.ksg-mobile .mobile-deal-route {font-size:1.04rem;overflow-wrap:anywhere;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden}
+.ksg-mobile .mobile-deal-card small {color:#465a6d}
+.ksg-mobile .mobile-deal-actions {width:100%;display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:3px}
+.ksg-mobile .mobile-deal-actions select {flex:1 1 155px;min-width:0;width:auto;margin:0;min-height:44px}
+.ksg-mobile .mobile-deal-actions button {margin-left:auto;min-height:44px}
+.ksg-mobile .mobile-deal-report {margin-top:14px}
+.ksg-mobile .mobile-deal-report summary {font-weight:600;cursor:pointer}
+.ksg-mobile .mobile-deal-report[open] > summary {margin-bottom:12px}
