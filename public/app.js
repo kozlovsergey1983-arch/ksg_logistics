@@ -843,6 +843,7 @@ function verificationForm(partner,afterSave){
 let dealReportMode='month', dealReportPeriod='', dealAssignee='';
 
 function renderDeals(root) {
+ if(document.body.classList.contains('ksg-mobile'))return renderMobileDeals(root);
  const readOnly=document.body.dataset.mobileMember==='yes';
  const visible=db.deals.filter(d=>!dealAssignee||d.assigneeId===dealAssignee);
  root.innerHTML=heading('Сделки','От заявки до завершения перевозки',readOnly?'':addbtn('Новая сделка','dealForm()'))+
@@ -865,11 +866,71 @@ function renderDeals(root) {
  loadDealReport();
 }
 
+let mobileDealFilters={actor:null, query:'', status:'', owner:'all'};
+
+function renderMobileDeals(root){
+ const readOnly=document.body.dataset.mobileMember==='yes';
+ const team=canAct('deals.view_all');
+ if(mobileDealFilters.actor!==currentUser.id){
+  mobileDealFilters={actor:currentUser.id, query:'', status:'', owner:'all'};
+ }
+ const {query,status,owner}=mobileDealFilters;
+ const reportOpen=root.querySelector('.mobile-deal-report')?.open;
+ root.innerHTML=heading('Сделки','',readOnly?'':addbtn('Сделка','dealForm()'))+
+  `<div class="mobile-deal-filters">
+   <input type="search" name="query" aria-label="Поиск по маршруту" placeholder="Найти по маршруту" value="${esc(query)}">
+   <select name="status" aria-label="Фильтр по статусу">
+    ${options([['','Все статусы'],...stages.map(stage=>[stage,stage])],status)}
+   </select>
+   ${team?`<select name="owner" aria-label="Фильтр по ответственному">
+    ${options([['all','Все сделки'],['mine','Мои сделки'],['unassigned','Без ответственного']],owner)}
+   </select>`:''}
+  </div>
+  <div class="mobile-deal-list"></div>
+  <details class="panel mobile-deal-report" ${reportOpen?'open':''}>
+   <summary>Отчёт по выполненным</summary><section class="deal-report" id="dealReport"></section>
+  </details>`;
+ const list=root.querySelector('.mobile-deal-list');
+ const update=()=>{
+  const {query,status,owner}=mobileDealFilters;
+  const terms=query.toLocaleLowerCase('ru').split(/[\s→—-]+/).filter(Boolean);
+  const cards=db.deals.filter(deal=>{
+   const route=[deal.name,deal.loadingAddress,deal.unloadingAddress].filter(Boolean).join(' ').toLocaleLowerCase('ru');
+   return (!status||dealStage(deal)===status)&&terms.every(term=>route.includes(term))&&
+    (!team||owner==='all'||(owner==='mine'?deal.assigneeId===currentUser.id:!deal.assigneeId));
+  });
+  list.innerHTML=cards.map(deal=>{
+   const stage=dealStage(deal);
+   const editable=!readOnly&&(currentUser.role!=='member'||deal.assigneeId===currentUser.id||canAct('deals.edit_all'));
+   return `<article class="mobile-deal-card" data-stage-tone="${stages.indexOf(stage)}">
+    <span class="badge mobile-deal-stage">${esc(stage)}</span>
+    <strong class="mobile-deal-route">${esc(deal.name)}</strong>
+    <small>Заказчик · ${deal.client!=null&&deal.client!==''?money(deal.client):'Ставка не указана'}</small>
+    <div class="mobile-deal-actions">
+     ${editable?`<select aria-label="Сменить статус" onchange="changeStage('${deal.id}',this.value)">
+      <option selected disabled value="">Сменить статус</option>
+      ${options(stages.filter(name=>name!==stage).map(name=>[name,name]),'')}
+     </select>`:''}
+     <button type="button" class="primary" onclick="${editable?'dealForm':'viewDeal'}('${deal.id}')">Открыть</button>
+    </div>
+   </article>`;
+  }).join('')||'<p class="empty">Сделок по этим фильтрам нет</p>';
+ };
+ for(const control of root.querySelectorAll('.mobile-deal-filters input,.mobile-deal-filters select')){
+  control.addEventListener(control.type==='search'?'input':'change',()=>{
+   mobileDealFilters[control.name]=control.value;
+   update();
+  });
+ }
+ update();
+ loadDealReport();
+}
+
 async function viewDeal(id){
  const deal=db.deals.find(record=>record.id===id);
  if(!deal)return;
  let assign='';
- if(canAct('deals.assign')){
+ if(canAct('deals.assign')&&document.body.dataset.mobileMember!=='yes'){
   try{
    const {users}=await api('/task-assignees');
    assign=`<label>Ответственный<select id="viewDealOwner">${options([['','Не назначен'],...users.map(user=>[user.id,user.name])],deal.assigneeId||'')}</select></label>
@@ -1169,7 +1230,11 @@ async function changeStage(id,status){
  Object.assign(next.deals.find(row=>row.id===id),{status,closedDate:''});
  const scroll=$('.board')?.scrollLeft??0;
  if(await persist(next))toast('Статус сделки сохранён');
- if(page==='Сделки'){render();$('.board').scrollLeft=scroll;}
+ if(page==='Сделки'){
+  render();
+  const board=$('.board');
+  if(board)board.scrollLeft=scroll;
+ }
 }
 
 function callRows(limit=999){let a=db.calls.filter(c=>callInQueue(c)).filter(c=>page!=='Задачи и звонки'||taskTypeFilter==='Все'||taskType(c)===taskTypeFilter)
