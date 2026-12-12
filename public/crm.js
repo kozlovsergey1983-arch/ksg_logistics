@@ -188,6 +188,38 @@ let chatPeer = null, previousUnread = 0, syncActor = '';
 let chatPages = new Map(), chatBefore = '', viewingHistory = false;
 let chatDialogs = [], chatRequest = 0, unreadBoundary = '', chatReadBusy = false;
 
+// A WebView can resize either viewport when its keyboard opens.
+let chatKeyboardFrame = 0;
+let chatComposerHeight = 0;
+function positionChatComposer() {
+    cancelAnimationFrame(chatKeyboardFrame);
+    chatKeyboardFrame = requestAnimationFrame(() => {
+        const form = document.querySelector('#chatForm');
+        const mobile = document.body.classList.contains('ksg-mobile') || matchMedia('(max-width: 700px)').matches;
+        const focused = mobile && form?.contains(document.activeElement);
+        const viewport = window.visualViewport;
+        const height = viewport?.height ?? window.innerHeight;
+        if (focused && chatComposerHeight && height - chatComposerHeight > 120 &&
+                document.activeElement.matches('textarea')) {
+            document.activeElement.blur();
+        }
+        const composing = focused && form.contains(document.activeElement);
+        document.body.classList.toggle('chat-composing', Boolean(composing));
+        chatComposerHeight = composing ? height : 0;
+        if (!composing) return;
+        const bounds = form.closest('.chat-workspace').getBoundingClientRect();
+        form.style.setProperty('--chat-composer-top', `${(viewport?.offsetTop ?? 0) + height}px`);
+        form.style.setProperty('--chat-composer-height', `${height}px`);
+        form.style.setProperty('--chat-composer-left', `${bounds.left}px`);
+        form.style.setProperty('--chat-composer-width', `${bounds.width}px`);
+    });
+}
+document.addEventListener('focusin', positionChatComposer);
+document.addEventListener('focusout', positionChatComposer);
+window.addEventListener('resize', positionChatComposer);
+window.visualViewport?.addEventListener('resize', positionChatComposer);
+window.visualViewport?.addEventListener('scroll', positionChatComposer);
+
 function chatShell() {
     return `<section class="chat-workspace">
         <header class="chat-top"><button type="button" id="chatBack" hidden onclick="chatSelect(null)">‹ Назад</button>
