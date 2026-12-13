@@ -67,13 +67,13 @@ function setupAddressPicker(form,name,onChoose=()=>{},onEdit=()=>{},cityFallback
  const input=form.elements.namedItem(name),label=input.parentElement;
  label.classList.add('city-picker');
  const list=document.createElement('div');list.id='address-list-'+name;list.className='city-options';list.setAttribute('role','listbox');list.hidden=true;label.append(list);
- input.autocomplete='off';input.setAttribute('role','combobox');input.setAttribute('aria-autocomplete','list');input.setAttribute('aria-controls',list.id);input.setAttribute('aria-expanded','false');
+ input.dataset.address='';input.autocomplete='off';input.setAttribute('role','combobox');input.setAttribute('aria-autocomplete','list');input.setAttribute('aria-controls',list.id);input.setAttribute('aria-expanded','false');
  let timer=null,ticket=0,options=[],active=-1;
  const close=()=>{list.hidden=true;input.setAttribute('aria-expanded','false');input.removeAttribute('aria-activedescendant');active=-1};
  const message=text=>{list.replaceChildren();const p=document.createElement('div');p.className='city-message';p.textContent=text;list.append(p);list.hidden=false;input.setAttribute('aria-expanded','true')};
- const choose=option=>{ticket++;clearTimeout(timer);input.value=option.label;close();onChoose(option);};
+ const choose=option=>{ticket++;clearTimeout(timer);input.value=option.label;showFieldError(input,'');close();onChoose(option);};
  const search=async(value,version)=>{
-  if(!form.isConnected||!$('#modal').open||version!==ticket)return;
+  if(!form.isConnected||(form.closest('dialog')&&!form.closest('dialog').open)||version!==ticket)return;
   message('Поиск адресов…');
   try{let result;
    try{result=await api('/address-lookup','POST',{query:value});result.attribution='DaData';}
@@ -84,7 +84,7 @@ function setupAddressPicker(form,name,onChoose=()=>{},onEdit=()=>{},cityFallback
    if(cityFallback&&result.attribution==='DaData'&&!result.suggestions.length){
     result=await api('/places?query='+encodeURIComponent(value));
    }
-   if(version!==ticket||input.value.trim()!==value||!form.isConnected||!$('#modal').open)return;
+   if(version!==ticket||input.value.trim()!==value||!form.isConnected||(form.closest('dialog')&&!form.closest('dialog').open))return;
    options=result.suggestions;active=-1;list.replaceChildren();
    if(matchExact){
     const normalize=text=>text.trim().toLowerCase().replace(/\s+/g,' ');
@@ -116,13 +116,18 @@ async function calculateFormRoute(form){
 }
 async function saveRoutedItem(form,id,createDeal=false){
  if(busy)return toast('Дождись завершения сохранения');
+ if(!validateFormFields(form))return;
  const button=form.querySelector('button.primary');if(button.disabled)return;
  button.disabled=true;clearTimeout(routeFormTimer);
  try{
   const original=values(form);
-  if(!original.from.trim()||!original.to.trim()||![original.name,original.partner,original.carrier].some(value=>value?.trim())){
-   return toast('Укажи маршрут и компанию');
+  if(![original.name,original.partner,original.carrier].some(value=>value?.trim())){
+   const company=form.elements.name||form.elements.carrier;
+   showFieldError(company,'Укажи компанию или контакт');
+   company.focus();
+   return;
   }
+  showFieldError(form.elements.name||form.elements.carrier,'');
   if(hasSelectedCities(original)&&form.dataset.routeKey!==routeKey(original))await calculateFormRoute(form);
   if(!form.isConnected)return;
   const v=values(form);if(form.dataset.routeKey!==routeKey(v))v.distanceKm='';
