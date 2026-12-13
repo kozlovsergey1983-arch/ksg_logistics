@@ -841,29 +841,76 @@ function verificationForm(partner,afterSave){
 }
 
 let dealReportMode='month', dealReportPeriod='', dealAssignee='';
+let dealBoardActor=null, dealBoardOwner='', dealBoardPeople=new Map();
 
 function renderDeals(root) {
+ if(dealBoardActor!==currentUser.id){
+  dealBoardActor=currentUser.id;
+  dealBoardOwner='';
+  dealAssignee='';
+  dealBoardPeople=new Map([[currentUser.id,currentUser.name]]);
+ }
  if(document.body.classList.contains('ksg-mobile'))return renderMobileDeals(root);
  const readOnly=document.body.dataset.mobileMember==='yes';
- const visible=db.deals.filter(d=>!dealAssignee||d.assigneeId===dealAssignee);
+ const team=canAct('deals.view_all');
+ if(!team)dealBoardOwner='';
  root.innerHTML=heading('Сделки','От заявки до завершения перевозки',readOnly?'':addbtn('Новая сделка','dealForm()'))+
-  `<div class="deals-layout"><div class="board">${stages.map(stage=>{
-   const deals=visible.filter(d=>(d.status==='Закрыта'?'Выполнена':d.status)===stage);
+  `<div class="deals-layout">
+   <section class="panel deal-report" id="dealReport"></section>
+   ${team?'<label class="deal-board-filter">Ответственный<select aria-label="Ответственный на доске"></select></label>':''}
+   <div class="board"></div>
+  </div>`;
+ const board=root.querySelector('.board');
+ const filter=root.querySelector('.deal-board-filter select');
+ const updateOptions=()=>{
+  if(!filter)return;
+  const people=[...dealBoardPeople];
+  const known=new Set(dealBoardPeople.keys());
+  for(const id of new Set(db.deals.map(deal=>deal.assigneeId).filter(Boolean))){
+   if(!known.has(id))people.push([id,'Сотрудник недоступен']);
+  }
+  people.sort((a,b)=>a[1].localeCompare(b[1],'ru'));
+  const choices=[['','Все сотрудники'],['unassigned','Без ответственного'],
+   ...people.map(([id,name])=>['staff:'+id,name])];
+  if(!choices.some(([key])=>key===dealBoardOwner))dealBoardOwner='';
+  filter.innerHTML=options(choices,dealBoardOwner);
+ };
+ const assigneeLabel=deal=>deal.assigneeId?'Ответственный: '+(dealBoardPeople.get(deal.assigneeId)||'сотрудник недоступен'):'Без ответственного';
+ const updateBoard=()=>{
+  const visible=db.deals.filter(deal=>!dealBoardOwner||
+   (dealBoardOwner==='unassigned'?!deal.assigneeId:'staff:'+deal.assigneeId===dealBoardOwner));
+  board.innerHTML=stages.map(stage=>{
+   const deals=visible.filter(d=>dealStage(d)===stage);
    return `<section data-stage-tone="${stages.indexOf(stage)}" data-stage="${stage}" class="column ${stage==='Выполнена'?'deal-completed':stage==='Не состоялась'?'deal-cancelled':''}">
     <b>${stage} <span class="badge gray">${deals.length}</span></b>${deals.map(d=>{
     const locked=readOnly||(currentUser.role==='member'&&d.assigneeId!==currentUser.id&&!canAct('deals.edit_all'));
     return `<div class="card" ${locked?'':`draggable="true" data-deal-id="${d.id}"`}>
-    <strong>${esc(d.name)}</strong><p>${esc(d.partner)}${d.carrierCompany?`<br>Перевозчик: ${esc(d.carrierCompany)}`:''}</p>
+    <strong>${esc(d.name)}</strong><small class="deal-card-owner" data-assignee="${esc(d.assigneeId||'')}">${esc(assigneeLabel(d))}</small>
+    <p>${esc(d.partner)}${d.carrierCompany?`<br>Перевозчик: ${esc(d.carrierCompany)}`:''}</p>
     <small>Заказчик: ${money(d.client)}<br>Перевозчик: ${money(d.carrier)}</small>
     <p>Разница ставок: ${money(d.client-d.carrier)}</p>
     ${d.closedDate?`<p>Завершена: ${esc(d.closedDate)}</p>`:''}
     ${d.cancelReason?`<p>Причина: ${esc(d.cancelReason)}</p>`:''}
     ${locked?'':`<select aria-label="Статус" onchange="changeStage('${d.id}',this.value)">
     ${options(stages.map(name=>[name,name]),stage)}</select>
-    <button onclick="dealForm('${d.id}')">Подробнее</button>`}${locked&&!readOnly?`<button onclick='viewDeal(\"${d.id}\")'>Посмотреть</button>`:''}</div>`}).join('')}</section>`;
-  }).join('')}</div><section class="panel deal-report" id="dealReport"></section></div>`;
- if(!readOnly)enableDealDragging(root.querySelector('.board'));
- loadDealReport();
+    <button onclick="dealForm('${d.id}')">Подробнее</button>`}${locked&&!readOnly?`<button onclick='viewDeal("${d.id}")'>Посмотреть</button>`:''}</div>`}).join('')}</section>`;
+  }).join('');
+ };
+ if(filter)filter.onchange=()=>{
+  dealBoardOwner=filter.value;
+  board.scrollLeft=0;
+  updateBoard();
+ };
+ updateOptions();
+ updateBoard();
+ if(!readOnly)enableDealDragging(board);
+ loadDealReport(staff=>{
+  dealBoardPeople=new Map(staff.map(person=>[person.id,person.name]));
+  updateOptions();
+  for(const label of board.querySelectorAll('.deal-card-owner')){
+   label.textContent=assigneeLabel({assigneeId:label.dataset.assignee});
+  }
+ });
 }
 
 let mobileDealFilters={actor:null, query:'', status:'', owner:'all'};
@@ -999,16 +1046,17 @@ function enableDealDragging(board){
  board.addEventListener('dragend',clear);
 }
 
-async function loadDealReport() {
+async function loadDealReport(onStaff) {
  const panel=$('#dealReport');
  if(!panel)return;
  const mode=dealReportMode;
  const period=dealReportPeriod||(mode==='month'?today().slice(0,7):today().slice(0,4));
- const query=new URLSearchParams({mode,period,assignee:dealAssignee});
+ const query=new URLSearchParams({mode,period,assignee:canAct('deals.view_all')?dealAssignee:''});
  panel.textContent='Загружаем отчёт…';
  try{
   const {summary,periods,staff,undated}=await api('/deals/report?'+query);
   if(!panel.isConnected)return;
+  if(onStaff)onStaff(staff);
   const max=Math.max(1,...periods.flatMap(row=>[Number(row.client),Number(row.carrier)]));
   panel.innerHTML=`<h2>Отчёт по выполненным</h2><div class="actions">
    <select aria-label="Группировка" onchange="dealReportMode=this.value;dealReportPeriod='';render()">
@@ -1023,10 +1071,10 @@ async function loadDealReport() {
     `<div><small>${label}</small><strong>${value}</strong></div>`).join('')}</div>
    ${undated?`<p>Исторических сделок без даты завершения: ${undated}. В отчёт входят сделки с датой завершения.</p>`:''}
    <small>Разница ставок без учёта налогов и дополнительных расходов.</small>
-   ${periods.length?`<h3>Динамика ставок за период</h3>${periods.map(row=>`<div class="deal-period"><b>${esc(row.period)} · ${row.count}</b>
+   ${periods.length?`${onStaff?'<details class="deal-dynamics"><summary>Динамика ставок за период</summary>':'<h3>Динамика ставок за период</h3>'}${periods.map(row=>`<div class="deal-period"><b>${esc(row.period)} · ${row.count}</b>
     <span>Заказчики · ${money(row.client)}</span><meter min="0" max="${max}" value="${Math.max(0, Number(row.client))}"></meter>
     <span>Перевозчики · ${money(row.carrier)}</span><meter min="0" max="${max}" value="${Math.max(0, Number(row.carrier))}"></meter>
-   </div>`).join('')}`:'<p>Нет выполненных сделок с датой завершения.</p>'}`;
+   </div>`).join('')}${onStaff?'</details>':''}`:'<p>Нет выполненных сделок с датой завершения.</p>'}`;
  }catch(error){if(panel.isConnected)panel.textContent=error.message}
 }
 
