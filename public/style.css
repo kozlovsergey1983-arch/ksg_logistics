@@ -1,6 +1,6 @@
 *{box-sizing:border-box}body{margin:0;background:#f5f6f8;color:#202b36;font:14px/1.5 Arial,sans-serif}button,input,select,textarea{font:inherit}button,a,label.import{cursor:pointer}button{background:white;border:1px solid #dce2e7;border-radius:7px;padding:9px 14px;color:#354453}button:hover{border-color:#0c876d;color:#08735d}button.primary{background:#087f69;color:white;border-color:#087f69}aside{position:fixed;inset:0 auto 0 0;width:210px;background:#142637;color:#cad7e1;padding:20px 12px}
 .workspace-logo{display:flex;align-items:center;gap:12px;padding:4px 10px 18px;margin-bottom:12px;border-bottom:1px solid #ffffff20;color:#fff;font-size:30px;line-height:1.15;font-weight:800}
-.workspace-logo svg{width:78px;height:auto;flex:none;color:#18b09d}
+.workspace-logo img{width:78px;height:auto;flex:none}
 .workspace-company-name{color:#142637;font-size:clamp(16px,2vw,24px);font-weight:800;line-height:1.2}
 #workspaceNav{display:grid;gap:4px}
 #workspaceNav button,#workspaceNav summary{display:flex;align-items:center;gap:10px;width:100%;margin:0;border:0;border-radius:8px;background:transparent;color:#e3edf3;text-align:left;padding:9px 10px;line-height:1.3}
@@ -381,3 +381,9 @@ body.chat-composing .chat-log { margin-bottom:64px; }
 .form-field-error{display:block;font-size:.82rem;margin-top:4px}
 .form-field-error[hidden]{display:none}
 :is(input,select,textarea)[aria-invalid="true"]{border-color:#b42318}
+
+body.ksg-mobile .mobile-brand{position:relative;padding-left:66px}
+body.ksg-mobile .mobile-brand::before{
+ content:"";position:absolute;left:0;top:50%;transform:translateY(-50%);
+ width:56px;height:30px;background:url("/ksg-truck.svg") center/contain no-repeat;
+}
