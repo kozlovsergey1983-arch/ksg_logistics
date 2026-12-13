@@ -22,7 +22,7 @@ function documentUploadForm(){
  form.onsubmit=async event=>{
   event.preventDefault();if(busy)return toast('Дождись завершения предыдущего действия');
   const file=form.file.files[0];if(!file)return;
-  if(!file.size||file.size>4*1024*1024){$('#documentError').textContent='Размер файла: от 1 байта до 4 МБ';return}
+  if(!file.size||file.size>4*1024*1024){showFieldError(form.file,'Размер файла: от 1 байта до 4 МБ');form.file.focus();return}
   const body=new FormData();body.append('file',file);body.append('revision',documentsRevision);
   busy=true;form.querySelector('.primary').disabled=true;$('#documentError').textContent='';
   try{

@@ -15,7 +15,7 @@ function logisticsSelect(name, title, choices){
   `<option value="${esc(value)}">${esc(label)}</option>`).join('')}</select></label>`;
 }
 function logisticsNumber(name,title,min=0,max=1000000000,required=true){
- return `<label>${title}<input name="${name}" type="number" step="0.01" min="${min}" max="${max}" ${required?'required':''}></label>`;
+ return `<label>${title}<input name="${name}" data-decimal inputmode="decimal" step="0.01" min="${min}" max="${max}" ${required?'required':''}></label>`;
 }
 function logisticsVat(prefix){
  return logisticsSelect(prefix+'VatMode','НДС',logisticsVatModes)+logisticsNumber(prefix+'VatRate','Ставка НДС, %',0,100);
@@ -113,6 +113,9 @@ function renderAiLogistics(app,item){
    vat.required=true;
   }
  }
+ for(const name of ['from','to']){
+  setupAddressPicker(form,name,()=>form.elements[name].dispatchEvent(new Event('change',{bubbles:true})),undefined,true);
+ }
  const submit=form.querySelector('button[type=submit]');
  const updateTerms=()=>{
   for(const prefix of ['client','carrier']){
@@ -121,7 +124,7 @@ function renderAiLogistics(app,item){
    rate.closest('label').hidden=rate.disabled;
   }
   const days=form.elements.paymentDays;
-  days.step='1';
+  days.setAttribute('step','1');
   days.disabled=form.elements.paymentMode.value!=='deferred';
   days.closest('label').hidden=days.disabled;
  };
@@ -190,10 +193,10 @@ function enableLogisticsRateSearch(form){
  const webResults=form.querySelector('[data-yandex-results]');
  let ticket=0,timer;
  const routeValues=()=>Object.fromEntries(fields.filter(key=>!form.elements[key].disabled)
-  .map(key=>[key,form.elements[key].value.trim()]));
+  .map(key=>[key,form.elements[key].hasAttribute('data-decimal')?decimalValue(form.elements[key].value):form.elements[key].value.trim()]));
  const ready=()=>fields.every(key=>{
   const field=form.elements[key];
-  return field.disabled || (field.value.trim() && field.validity.valid && (key!=='carrierVatRate'||Number(field.value)>0));
+  return field.disabled || (field.value.trim() && (field.hasAttribute('data-decimal')?!decimalError(field,decimalValue(field.value)):field.validity.valid) && (key!=='carrierVatRate'||Number(decimalValue(field.value))>0));
  });
  function display({market,crm},route){
   const query=new URLSearchParams({text:`грузоперевозки ${route.from} ${route.to} ${route.weight} т ${route.body} ставка`});
@@ -236,6 +239,7 @@ function enableLogisticsRateSearch(form){
   webResults.replaceChildren();
   timer=setTimeout(find,380);
  });
+ form.addEventListener('change',event=>{if(['from','to'].includes(event.target.name))find();});
  form.querySelector('[data-find-rates]').addEventListener('click',find);
  const webButton=form.querySelector('[data-yandex-rates]');
  const publicButton=form.querySelector('[data-public-rates]');
@@ -286,7 +290,7 @@ function enableLogisticsRateSearch(form){
  });
  const budgetFields=['client','clientVatMode','clientVatRate','extras'];
  const budgetValues=()=>Object.fromEntries(budgetFields.filter(name=>!form.elements[name].disabled)
-  .map(name=>[name,form.elements[name].value.trim()|| (name==='extras'?'0':'')]));
+  .map(name=>[name,(form.elements[name].hasAttribute('data-decimal')?decimalValue(form.elements[name].value):form.elements[name].value.trim())||(name==='extras'?'0':'')]));
  for(const name of budgetFields){
   form.elements[name].addEventListener('input',()=>webResults.replaceChildren());
  }

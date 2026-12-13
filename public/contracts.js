@@ -90,11 +90,12 @@ async function contractForm(partner = '', deal = '') {
             '<button type="button" data-contract-partner onclick="openContractPartner(this.form)">Открыть карточку контрагента</button>' +
             companyFields(roles, 'sender', 'Грузоотправитель', 'Грузоотправитель') +
             companyFields(roles, 'recipient', 'Грузополучатель', 'Грузоотправитель') +
-            field('route', 'Маршрут', selected?.name) + routeAddressFields(selected) + field('rate', 'Ставка', selected?.client) +
+            field('route', 'Маршрут', selected?.name) + routeAddressFields(selected) + field('rate', 'Ставка, ₽', selected?.client, 'number') +
             field('cargo', 'Груз', selected?.cargo) + field('payment', 'Условия оплаты', selected?.details) +
             (currentUser.role !== 'member' ? '<div><button type="button" onclick="companyDetailsForm(this.form)">Реквизиты КСГ</button></div>' : ''),
             'saveContract(this)');
         const editor = $('#modal form');
+        editor.elements.partner.required = true;
         editor.addEventListener('companychange', () => refreshContractPartner(editor));
         refreshContractPartner(editor);
         prepareTransferAddresses(editor);
@@ -109,6 +110,7 @@ async function contractForm(partner = '', deal = '') {
 
 function refreshContractPartner(form) {
     const partner = db.partners.find(p => p.id === form.elements.partnerId.value);
+    if (partner) showFieldError(form.elements.partner, '');
     form.querySelector('[data-contract-partner]').disabled = !partner;
     return partner;
 }
@@ -208,10 +210,16 @@ function contractDealChanged(form) {
 
 async function saveContract(form) {
     const partner = refreshContractPartner(form);
-    if (!partner) return toast('Найди и выбери контрагента по названию или ИНН');
+    if (!partner) {
+        showFieldError(form.elements.partner, 'Найди и выбери контрагента по названию или ИНН');
+        form.elements.partner.focus();
+        return;
+    }
     for (const [field, label] of [['sender', 'грузоотправителя'], ['recipient', 'грузополучателя']]) {
         if (form.elements[field].value.trim() && !form.elements[field + 'Id'].value) {
-            return toast('Выбери ' + label + ' из результатов поиска');
+            showFieldError(form.elements[field], 'Выбери ' + label + ' из результатов поиска');
+            form.elements[field].focus();
+            return;
         }
     }
     if (!partner.inn?.trim()) {
