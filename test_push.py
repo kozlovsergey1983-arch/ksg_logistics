@@ -88,6 +88,56 @@ class PushTest(TestCase):
         self.assertEqual(worker.get('/api/leads/counts').json['counts']['queue'], 1)
         self.assertEqual(worker.get('/api/leads/' + first).json['lead']['phone'], form['phone'])
 
+    def test_deal_reminders_reset_and_send_once_to_each_recipient(self):
+        from crm_deal_reminders import IDLE_SECONDS
+
+        self.app.config['FCM_PROJECT_ID'] = 'test-project'
+        worker, worker_id = test_server.CRMTest.ready_member(self)
+        owner_id = self.owner.get('/api/session').json['user']['id']
+        for client, token in ((self.owner, 'sample-owner-token-123456'),
+                              (self.owner, 'sample-owner-other-device-123456'),
+                              (worker, 'sample-worker-token-123456')):
+            result = self.post(client, '/api/push/device', dict(token=token, dealReminders=True), 'PUT')
+            self.assertEqual(result.status_code, 200, result.json)
+        state = self.owner.get('/api/state').json
+        state['data']['deals'] = [
+            dict(id='worker', name='Москва → Казань', status='Новая', assigneeId=worker_id),
+            dict(id='owner', name='Москва → Клин', status='Документы', assigneeId=owner_id),
+            dict(id='free', name='Тула → Москва', status='Согласование', assigneeId=''),
+            dict(id='transit', name='В пути', status='В пути', assigneeId=worker_id),
+            dict(id='finished', name='Готово', status='Выполнена', assigneeId=worker_id),
+        ]
+        self.assertEqual(self.post(self.owner, '/api/state', state, 'PUT').status_code, 200)
+        now = int(time.time())
+        transport = Mock()
+        transport.post.return_value.ok = True
+        with self.app.crm_db() as q:
+            q('UPDATE deal_activity SET touched=?', (now - IDLE_SECONDS,))
+        dispatch(self.app.crm_db, transport, 'https://example.test', now - 1)
+        transport.post.assert_not_called()
+        self.assertEqual(set(self.owner.get('/api/deals/reminders').json['dealIds']), {'worker', 'owner', 'free'})
+        self.assertEqual(worker.get('/api/deals/reminders').json['dealIds'], ['worker'])
+        unchanged = self.owner.get('/api/state').json
+        self.assertEqual(self.post(self.owner, '/api/state', unchanged, 'PUT').status_code, 200)
+        dispatch(self.app.crm_db, transport, 'https://example.test', now)
+        dispatch(self.app.crm_db, transport, 'https://example.test', now + 4 * 86400)
+        transport_messages = [call.kwargs['json']['message'] for call in transport.post.call_args_list]
+        self.assertEqual(len(transport_messages), 4)
+        self.assertEqual([msg['data']['dealId'] for msg in transport_messages
+                          if msg['token'] == 'sample-worker-token-123456'], ['worker'])
+        state = self.owner.get('/api/state').json
+        state['data']['deals'][0]['activityNote'] = 'Заказчик подтвердил погрузку'
+        state['data']['deals'][3]['status'] = 'Документы'
+        self.assertEqual(self.post(self.owner, '/api/state', state, 'PUT').status_code, 200)
+        self.assertEqual(worker.get('/api/deals/reminders').json['dealIds'], [])
+        with self.app.crm_db() as q:
+            q("UPDATE deal_activity SET touched=? WHERE deal_id IN ('worker','transit')", (now - IDLE_SECONDS,))
+        dispatch(self.app.crm_db, transport, 'https://example.test', now)
+        self.assertEqual(transport.post.call_count, 8)
+        self.assertEqual(self.post(worker, '/api/logout', {}).status_code, 200)
+        with self.app.crm_db() as q:
+            self.assertIsNone(q('SELECT token FROM push_deal_devices WHERE user_id=?', (worker_id,)).fetchone())
+
     def test_task_event_for_assignee_in_moscow_time(self):
         moment = datetime(2026, 12, 6, 14, tzinfo=timezone(timedelta(hours=3)))
         task = {'id': 'meeting', 'assigneeId': 'worker', 'date': '2026-12-06', 'time': '14:00',

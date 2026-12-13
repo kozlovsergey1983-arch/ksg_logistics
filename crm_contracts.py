@@ -18,6 +18,7 @@ from lxml import etree
 from crm_deals import visible_deals
 from crm_workspace import MOSCOW
 
+from crm_deal_reminders import touch_deal
 from crm_access import require_action, require_section
 
 CONTRACT_SCHEMA = [
@@ -267,6 +268,7 @@ def register_contracts(app, db, admin, audit):
             cid = str(uuid.uuid4())
             q('INSERT INTO contracts VALUES (?,?,?,?,?,?,?,?)',
               (cid, number, partner, deal, STATUSES[0], now.isoformat(), json.dumps(values, ensure_ascii=False), content))
+            touch_deal(q, deal, existing=True)
             audit(q, g.user['login'], 'Создание договора', number)
         return jsonify(id=cid, number=number), 201
 
@@ -277,12 +279,13 @@ def register_contracts(app, db, admin, audit):
         if status not in STATUSES or expected not in STATUSES:
             abort(400)
         with db() as q:
-            if g.user['role'] == 'member':
-                row = q('SELECT deal FROM contracts WHERE id=?', (cid,)).fetchone()
-                if not row or (row['deal'] and row['deal'] not in member_deal_ids(q)):
-                    abort(404, 'Договор не найден')
+            row = q('SELECT deal FROM contracts WHERE id=?', (cid,)).fetchone()
+            if g.user['role'] == 'member' and (not row or (row['deal'] and row['deal'] not in member_deal_ids(q))):
+                abort(404, 'Договор не найден')
             if not q('UPDATE contracts SET status=? WHERE id=? AND status=?', (status, cid, expected)).rowcount:
                 abort(409, 'Статус изменился. Обнови реестр')
+            if row and status != expected:
+                touch_deal(q, row['deal'], existing=True)
             audit(q, g.user['login'], 'Статус договора', cid + ' · ' + status)
         return jsonify(ok=True)
 

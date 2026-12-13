@@ -8,6 +8,7 @@ import uuid
 
 from flask import abort, g, jsonify, request
 
+from crm_deal_reminders import touch_deal
 from crm_access import action_allowed, require_action, require_section
 
 LEAD_PATH = '/api/lead'
@@ -200,6 +201,7 @@ def register_leads(app, db, audit):
                 if not q('UPDATE workspace SET data=?,revision=revision+1 WHERE id=1 AND revision=?',
                          (json.dumps(workspace, ensure_ascii=False), row['revision'])).rowcount:
                     abort(409, 'Общая база изменилась. Повтори действие')
+                touch_deal(q, deal_id)
                 audit(q, g.user['login'], 'Создание сделки из заявки', identifier)
                 return jsonify(dealId=deal_id), 201
             assignee = actor if action == 'claim' else body.get('assignee')

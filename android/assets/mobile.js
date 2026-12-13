@@ -24,7 +24,7 @@
     window.ksgRegisterPush = async (token, interactive) => {
         if (!currentUser || currentUser.must_change) return;
         try {
-            await api('/push/device', 'PUT', {token});
+            await api('/push/device', 'PUT', {token, dealReminders: true});
             if (interactive) toast('Уведомления Android подключены');
         } catch {
             if (interactive) toast('Сервер CRM пока не принимает push-уведомления');
