@@ -9,16 +9,21 @@ import com.google.firebase.messaging.RemoteMessage;
 
 public final class LeadMessagingService extends FirebaseMessagingService {
     @Override public void onMessageReceived(RemoteMessage message) {
-        String leadId = message.getData().get("leadId");
+        String id = message.getData().get("dealId");
+        String extra = "dealId";
+        if (id == null) {
+            id = message.getData().get("leadId");
+            extra = "leadId";
+        }
         RemoteMessage.Notification content = message.getNotification();
-        if (leadId == null || content == null) return;
+        if (id == null || content == null) return;
 
         NotificationManager notifications = getSystemService(NotificationManager.class);
         if (!notifications.areNotificationsEnabled()) return;
         Intent intent = new Intent(this, MainActivity.class)
                 .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP)
-                .putExtra("leadId", leadId);
-        PendingIntent open = PendingIntent.getActivity(this, leadId.hashCode(), intent,
+                .putExtra(extra, id);
+        PendingIntent open = PendingIntent.getActivity(this, (extra + id).hashCode(), intent,
                 PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
         Notification notification = new Notification.Builder(this, "crm_updates")
                 .setSmallIcon(R.drawable.ksg_truck)
@@ -27,6 +32,6 @@ public final class LeadMessagingService extends FirebaseMessagingService {
                 .setContentIntent(open)
                 .setAutoCancel(true)
                 .build();
-        notifications.notify(leadId, 0, notification);
+        notifications.notify(extra + id, 0, notification);
     }
 }

@@ -387,3 +387,7 @@ body.ksg-mobile .mobile-brand::before{
  content:"";position:absolute;left:0;top:50%;transform:translateY(-50%);
  width:56px;height:30px;background:url("/ksg-truck.svg") center/contain no-repeat;
 }
+
+.deal-idle{display:inline-block;background:#fff0cc;color:#784400;margin-block:6px;font-weight:650}
+.deal-idle[hidden]{display:none}
+.overview-idle{background:#fff0cc;color:#784400}

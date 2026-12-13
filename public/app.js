@@ -845,6 +845,72 @@ function verificationForm(partner,afterSave){
  });
 }
 
+let idleDealIds=new Set(), idleDealActor=null, idleDealRequest=0;
+
+function showDealReminderState(){
+ const counter=$('#idleDealCount');
+ if(counter)counter.textContent=idleDealIds.size;
+ for(const badge of document.querySelectorAll('[data-idle-deal]')){
+  badge.hidden=!idleDealIds.has(badge.dataset.idleDeal);
+ }
+}
+
+async function refreshDealReminders(){
+ if(!currentUser||currentUser.must_change||!canOpen('deals'))return;
+ const actor=currentUser.id;
+ if(actor!==idleDealActor){
+  idleDealActor=actor;
+  idleDealIds=new Set();
+ }
+ const request=++idleDealRequest;
+ try{
+  const {dealIds}=await api('/deals/reminders');
+  if(actor!==currentUser?.id||request!==idleDealRequest)return;
+  idleDealIds=new Set(dealIds);
+  showDealReminderState();
+ }catch{
+  const counter=$('#idleDealCount');
+  if(counter&&request===idleDealRequest&&actor===currentUser?.id)counter.textContent='—';
+ }
+}
+
+function dealReminderBadge(deal){
+ return `<span class="badge deal-idle" data-idle-deal="${esc(deal.id)}" ${idleDealActor===currentUser.id&&idleDealIds.has(deal.id)?'':'hidden'}>Без действий 3 дня</span>`;
+}
+
+function openIdleDeals(){
+ const deals=db.deals.filter(deal=>idleDealActor===currentUser.id&&idleDealIds.has(deal.id));
+ show(`<h2>Сделки без движения</h2>${deals.map(deal=>`<div class="row"><div><strong>${esc(deal.name)}</strong>
+  <small>${esc(dealStage(deal))}</small></div><button data-reminder-open="${esc(deal.id)}">Открыть</button></div>`).join('')
+  ||'<p>Нет сделок без действий за последние 3 дня.</p>'}
+  <div class="actions"><button onclick="closeModal()">Закрыть</button></div>`);
+ for(const button of $('#modal').querySelectorAll('[data-reminder-open]')){
+  button.onclick=()=>openReminderDeal(button.dataset.reminderOpen);
+ }
+}
+
+function openReminderDeal(id){
+ const deal=db.deals.find(record=>record.id===id);
+ if(!canOpen('deals')||!deal)return toast('Сделка недоступна');
+ go('Сделки');
+ if(document.body.dataset.mobileMember==='yes'||
+    (currentUser.role==='member'&&deal.assigneeId!==currentUser.id&&!canAct('deals.edit_all')))viewDeal(id);
+ else dealForm(id);
+}
+
+function resumeDealReminder(){
+ const url=new URL(location.href);
+ const id=url.searchParams.get('deal');
+ if(!id)return;
+ url.searchParams.delete('deal');
+ leadBrowserHistory.replaceState(null,'',url);
+ openReminderDeal(id);
+}
+
+setInterval(()=>{
+ if(!document.hidden&&(page==='Обзор'||page==='Сделки'))refreshDealReminders();
+},30000);
+
 let dealReportMode='month', dealReportPeriod='', dealAssignee='';
 let dealBoardActor=null, dealBoardOwner='', dealBoardPeople=new Map();
 
@@ -891,6 +957,7 @@ function renderDeals(root) {
     const locked=readOnly||(currentUser.role==='member'&&d.assigneeId!==currentUser.id&&!canAct('deals.edit_all'));
     return `<div class="card" ${locked?'':`draggable="true" data-deal-id="${d.id}"`}>
     <strong>${esc(d.name)}</strong><small class="deal-card-owner" data-assignee="${esc(d.assigneeId||'')}">${esc(assigneeLabel(d))}</small>
+    ${dealReminderBadge(d)}
     <p>${esc(d.partner)}${d.carrierCompany?`<br>Перевозчик: ${esc(d.carrierCompany)}`:''}</p>
     <small>Заказчик: ${money(d.client)}<br>Перевозчик: ${money(d.carrier)}</small>
     <p>Разница ставок: ${money(d.client-d.carrier)}</p>
@@ -909,6 +976,7 @@ function renderDeals(root) {
  updateOptions();
  updateBoard();
  if(!readOnly)enableDealDragging(board);
+ refreshDealReminders();
  loadDealReport(staff=>{
   dealBoardPeople=new Map(staff.map(person=>[person.id,person.name]));
   updateOptions();
@@ -957,6 +1025,7 @@ function renderMobileDeals(root){
    return `<article class="mobile-deal-card" data-stage-tone="${stages.indexOf(stage)}">
     <span class="badge mobile-deal-stage">${esc(stage)}</span>
     <strong class="mobile-deal-route">${esc(deal.name)}</strong>
+    ${dealReminderBadge(deal)}
     <small>Заказчик · ${deal.client!=null&&deal.client!==''?money(deal.client):'Ставка не указана'}</small>
     <div class="mobile-deal-actions">
      ${editable?`<select aria-label="Сменить статус" onchange="changeStage('${deal.id}',this.value)">
@@ -975,6 +1044,7 @@ function renderMobileDeals(root){
   });
  }
  update();
+ refreshDealReminders();
  loadDealReport();
 }
 
@@ -1114,6 +1184,7 @@ async function dealForm(id,routeItem='',stage=''){
   }).join('')+`<p class="deal-route-status" role="status"></p>`+
   select('status','Статус',stages,stage||(d.status==='Закрыта'?'Выполнена':d.status))+owner+
   dealField('cancelReason','Причина, если не состоялась',d.cancelReason,'maxlength="500"')+field('details','Условия оплаты, НДС, документы',d.details)+
+  field('activityNote','Итог последнего действия',d.activityNote)+
   (id?`<button type="button" onclick="contractRegister('deals','${id}')">Договоры сделки</button>`:''),
   `saveDeal(this,'${id||''}')`);
  const editor=$('#modal form');

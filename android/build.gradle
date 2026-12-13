@@ -12,8 +12,13 @@ android {
         applicationId 'ru.ksglogistics.crm.workspace'
         minSdk 26
         targetSdk 34
-        versionCode 10
-        versionName '1.0.9'
+        versionCode 12
+        versionName '1.0.11'
+    }
+    buildTypes {
+        release {
+            debuggable false
+        }
     }
     sourceSets {
         main {
@@ -26,5 +31,5 @@ android {
 }
 
 dependencies {
-    implementation 'com.google.firebase:firebase-messaging:24.1.2'
+    implementation 'com.google.firebase:firebase-messaging:26.0.3'
 }

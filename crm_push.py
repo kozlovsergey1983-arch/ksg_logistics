@@ -7,13 +7,18 @@ import time
 from datetime import datetime
 
 import click
-from flask import abort, jsonify, request, session
+from flask import abort, g, jsonify, request, session
 
+from crm_deal_reminders import idle_deals
 from crm_workspace import in_call_queue
 
 PUSH_SCHEMA = [
     """CREATE TABLE IF NOT EXISTS push_devices (
         token TEXT PRIMARY KEY, session_hash TEXT NOT NULL, registered BIGINT NOT NULL
+    )""",
+    """CREATE TABLE IF NOT EXISTS push_deal_devices (
+        token TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        session_hash TEXT NOT NULL
     )""",
     """CREATE TABLE IF NOT EXISTS push_deliveries (
         token TEXT NOT NULL, event TEXT NOT NULL, sent BIGINT NOT NULL,
@@ -41,6 +46,12 @@ def register_push(app, db):
                 registered=CASE WHEN push_devices.session_hash=excluded.session_hash
                     THEN push_devices.registered ELSE excluded.registered END""",
               (token, session_hash, int(time.time() * 1000)))
+            if request.json.get('dealReminders') is True:
+                q("""INSERT INTO push_deal_devices VALUES (?,?,?) ON CONFLICT(token) DO UPDATE
+                     SET user_id=excluded.user_id,session_hash=excluded.session_hash""",
+                  (token, g.user['id'], session_hash))
+            else:
+                q('DELETE FROM push_deal_devices WHERE token=?', (token,))
         return jsonify(ok=True)
 
     @app.cli.command('push-worker')
@@ -91,7 +102,71 @@ def task_events(data, now):
             yield task['assigneeId'], f"task:{task['id']}:{instant}:{reminder}"
 
 
+def send_notification(client, endpoint, token, title, body, event, data=None):
+    message = {
+        'token': token, 'notification': {'title': title, 'body': body},
+        'android': {'priority': 'high', 'ttl': '300s', 'notification': {
+            'channel_id': 'crm_updates', 'tag': event,
+        }},
+    }
+    if data:
+        message['data'] = data
+    return client.post(endpoint, timeout=10, json={'message': message})
+
+
+def unregistered(response):
+    return response.status_code == 404 and any(
+        detail.get('errorCode') == 'UNREGISTERED'
+        for detail in response.json().get('error', {}).get('details', []))
+
+
+def dispatch_deal_reminders(db, client, endpoint, now):
+    with db() as q:
+        devices = q("""SELECT d.*,u.role FROM push_deal_devices d JOIN users u ON u.id=d.user_id
+            WHERE u.active=1 AND u.must_change=0""").fetchall()
+        if not devices:
+            return
+        workspace = json.loads(q('SELECT data FROM workspace WHERE id=1').fetchone()['data'])
+        deals = idle_deals(q, workspace['deals'], now)
+    for device in devices:
+        token, user = device['token'], device['user_id']
+        for deal, cycle in deals:
+            if device['role'] == 'member' and deal.get('assigneeId') != user:
+                continue
+            with db() as q:
+                current = q("""SELECT u.role,a.data FROM push_deal_devices d JOIN users u ON u.id=d.user_id
+                    LEFT JOIN staff_access a ON a.user_id=u.id
+                    WHERE d.token=? AND d.user_id=? AND d.session_hash=? AND u.active=1 AND u.must_change=0
+                    AND EXISTS (SELECT 1 FROM deal_activity WHERE deal_id=? AND cycle=?)
+                    AND NOT EXISTS (SELECT 1 FROM deal_reminder_deliveries
+                         WHERE deal_id=? AND cycle=? AND user_id=?)""",
+                            (token, user, device['session_hash'], deal['id'], cycle, deal['id'], cycle, user)).fetchone()
+            if not current:
+                continue
+            if current['role'] == 'member' and (deal.get('assigneeId') != user or (
+                    current['data'] and 'deals' not in json.loads(current['data'])['sections'])):
+                continue
+            body = f"{' '.join(deal['name'].split())[:120]} · {deal['status']}"
+            response = send_notification(client, endpoint, token, 'Сделка без действий 3 дня', body,
+                                         f"deal:{deal['id']}:{cycle}", {'dealId': deal['id']})
+            with db() as q:
+                if response.ok:
+                    q("""INSERT INTO deal_reminder_deliveries (deal_id,cycle,user_id)
+                         SELECT deal_id,cycle,? FROM deal_activity WHERE deal_id=? AND cycle=?
+                         ON CONFLICT DO NOTHING""", (user, deal['id'], cycle))
+                elif unregistered(response):
+                    q('DELETE FROM push_deal_devices WHERE token=? AND session_hash=?',
+                      (token, device['session_hash']))
+                    q('DELETE FROM push_devices WHERE token=? AND session_hash=?',
+                      (token, device['session_hash']))
+                    break
+                else:
+                    click.echo(f'FCM refused a deal reminder (HTTP {response.status_code}). Will retry.', err=True)
+                    return
+
+
 def dispatch(db, client, endpoint, now):
+    dispatch_deal_reminders(db, client, endpoint, now)
     with db() as q:
         q('DELETE FROM push_devices WHERE session_hash NOT IN (SELECT token FROM sessions WHERE expires>?)',
           (now,))
@@ -147,18 +222,11 @@ def dispatch(db, client, endpoint, now):
             else:
                 title, body = TITLES[kind]
                 extra = {}
-            response = client.post(endpoint, timeout=10, json={'message': {
-                'token': token, 'notification': {'title': title, 'body': body}, **extra,
-                'android': {'priority': 'high', 'ttl': '300s', 'notification': {
-                    'channel_id': 'crm_updates', 'tag': event,
-                }},
-            }})
+            response = send_notification(client, endpoint, token, title, body, event, extra.get('data'))
             with db() as q:
                 if response.ok:
                     q('INSERT INTO push_deliveries VALUES (?,?,?) ON CONFLICT DO NOTHING', (token, event, now))
-                elif response.status_code == 404 and any(
-                        detail.get('errorCode') == 'UNREGISTERED'
-                        for detail in response.json().get('error', {}).get('details', [])):
+                elif unregistered(response):
                     q('DELETE FROM push_devices WHERE token=? AND session_hash=?',
                       (token, device['session_hash']))
                     break

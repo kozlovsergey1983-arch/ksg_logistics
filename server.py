@@ -20,6 +20,7 @@ from crm_access import (ACCESS_SCHEMA, ACTIONS, SECTIONS, action_allowed, employ
                         require_action, restricted_collections, section_allowed, verify_route_access)
 from crm_leads import LEAD_PATH, LEAD_SCHEMA, register_leads
 from crm_deals import FINAL_STAGES, publish_search_cargo, register_deal_reports, update_deals, visible_deals
+from crm_deal_reminders import DEAL_REMINDER_SCHEMA, idle_deals, start_deal_activity, track_deal_changes
 from crm_contracts import CONTRACT_SCHEMA, register_contracts
 from crm_chat import CHAT_SCHEMA, register_chat
 from crm_push import PUSH_SCHEMA, register_push
@@ -53,7 +54,7 @@ SCHEMA = [
     'CREATE TABLE IF NOT EXISTS workspace (id INTEGER PRIMARY KEY, revision INTEGER NOT NULL, data TEXT NOT NULL)',
     'CREATE TABLE IF NOT EXISTS audit (id TEXT PRIMARY KEY, created BIGINT NOT NULL, actor TEXT NOT NULL, action TEXT NOT NULL, target TEXT NOT NULL)',
     'CREATE TABLE IF NOT EXISTS attempts (login TEXT PRIMARY KEY, count INTEGER NOT NULL, reset BIGINT NOT NULL)',
-] + DOCUMENT_SCHEMA + ROUTE_SCHEMA + CHAT_SCHEMA + PUSH_SCHEMA + CONTRACT_SCHEMA + DIADOC_SCHEMA
+] + DOCUMENT_SCHEMA + ROUTE_SCHEMA + CHAT_SCHEMA + PUSH_SCHEMA + CONTRACT_SCHEMA + DIADOC_SCHEMA + DEAL_REMINDER_SCHEMA
 
 
 def create_app(config=None):
@@ -150,6 +151,12 @@ def create_app(config=None):
             if not q('SELECT id FROM workspace WHERE id=1').fetchone():
                 seed = json.loads((ROOT / 'seed.json').read_text())
                 q('INSERT INTO workspace VALUES (1,0,?)', (json.dumps(seed, ensure_ascii=False),))
+            workspace = json.loads(q('SELECT data FROM workspace WHERE id=1').fetchone()['data'])
+            known = {row['deal_id'] for row in q('SELECT deal_id FROM deal_activity').fetchall()}
+            now = int(time.time())
+            for deal in workspace['deals']:
+                if deal['id'] not in known:
+                    start_deal_activity(q, deal['id'], now)
 
     initialize()
     app.crm_db = db
@@ -328,7 +335,9 @@ def create_app(config=None):
     @app.post('/api/logout')
     def logout():
         with db() as q:
-            q('DELETE FROM sessions WHERE token=?', (hashlib.sha256(session['token'].encode()).hexdigest(),))
+            token = hashlib.sha256(session['token'].encode()).hexdigest()
+            q('DELETE FROM push_deal_devices WHERE session_hash=?', (token,))
+            q('DELETE FROM sessions WHERE token=?', (token,))
         session.clear()
         return jsonify(ok=True)
 
@@ -344,6 +353,7 @@ def create_app(config=None):
         with db() as q:
             q('UPDATE users SET password=?,must_change=0 WHERE id=?', (generate_password_hash(new), g.user['id']))
             q('DELETE FROM sessions WHERE user_id=?', (g.user['id'],))
+            q('DELETE FROM push_deal_devices WHERE user_id=?', (g.user['id'],))
             audit(q, g.user['login'], 'Смена пароля')
         session.clear()
         return jsonify(ok=True)
@@ -395,6 +405,15 @@ def create_app(config=None):
         for name in restricted_collections():
             data[name] = []
         return jsonify(revision=row['revision'], data=data)
+
+    @app.get('/api/deals/reminders')
+    def deal_reminders():
+        with db() as q:
+            workspace = json.loads(q('SELECT data FROM workspace WHERE id=1').fetchone()['data'])
+            deals = visible_deals(workspace['deals'], g.user)
+            if g.user['role'] == 'member':
+                deals = [deal for deal in deals if deal.get('assigneeId') == g.user['id']]
+            return jsonify(dealIds=[deal['id'] for deal, _ in idle_deals(q, deals, int(time.time()))])
 
     def validate_state(data):
         if not isinstance(data, dict) or set(data) != set(COLLECTIONS):
@@ -556,6 +575,7 @@ def create_app(config=None):
                        (json.dumps(data, ensure_ascii=False, allow_nan=False), revision))
             if not result.rowcount:
                 abort(409, 'База изменена другим сотрудником. Обнови данные и повтори изменение')
+            track_deal_changes(q, previous_data['deals'], data['deals'], int(time.time()))
             audit(q, g.user['login'], 'Изменение базы', str(revision+1))
         if g.user['role'] == 'member':
             data['calls'] = [c for c in data['calls'] if c.get('assigneeId') == g.user['id']]
@@ -860,6 +880,7 @@ def create_app(config=None):
             q('UPDATE users SET login=?,name=?,role=?,active=?,password=?,must_change=? WHERE id=?',
               (login,display,role,int(active),password,must_change,uid))
             q('DELETE FROM sessions WHERE user_id=?',(uid,))
+            q('DELETE FROM push_deal_devices WHERE user_id=?', (uid,))
             audit(q,g.user['login'],'Изменение пользователя',target['login'] + ' → ' + login)
         return jsonify(ok=True)
 
@@ -876,6 +897,7 @@ def create_app(config=None):
             if g.user['role'] != 'owner' and target['role'] != 'member':
                 abort(403)
             q('DELETE FROM sessions WHERE user_id=?', (uid,))
+            q('DELETE FROM push_deal_devices WHERE user_id=?', (uid,))
             # Keep the identity referenced by uploaded documents and historical records.
             q('UPDATE users SET login=?,password=?,active=0 WHERE id=?',
               ('deleted-' + uid, generate_password_hash(secrets.token_urlsafe(32)), uid))
