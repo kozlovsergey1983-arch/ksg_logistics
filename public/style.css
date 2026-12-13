@@ -160,11 +160,6 @@ dialog:has(.route-viewer){width:1100px;max-width:95vw}.route-map{width:100%;heig
 .overview-link{text-align:left;width:100%;cursor:pointer;color:inherit}
 .lead-row{gap:12px;flex-wrap:wrap}
 
-#modal .deal-field-error:not([hidden]) {
- display: block;
- margin-top: 5px;
- color: #a4262c;
-}
 #modal input[aria-invalid="true"] {
  border-color: #b52e35;
  background: #fff6f6;
@@ -375,3 +370,8 @@ body.chat-composing .chat-log { margin-bottom:64px; }
 .ksg-mobile .mobile-deal-report {margin-top:14px}
 .ksg-mobile .mobile-deal-report summary {font-weight:600;cursor:pointer}
 .ksg-mobile .mobile-deal-report[open] > summary {margin-bottom:12px}
+
+.form-required,.form-field-error{color:#b42318}
+.form-field-error{display:block;font-size:.82rem;margin-top:4px}
+.form-field-error[hidden]{display:none}
+:is(input,select,textarea)[aria-invalid="true"]{border-color:#b42318}

@@ -37,8 +37,8 @@ async function callForm(id) {
     const partners = db.partners.filter(p => (!p.archived && !p.deletionRequested) || p.id === task.partner);
     form(id ? 'Изменить задачу' : 'Новая задача',
         select('taskType', 'Тип', taskTypes, id ? taskType(task) : 'Прочее') +
-        field('name', 'Что нужно сделать?', task.name) + field('phone', 'Телефон', task.phone, 'tel') +
-        field('date', 'Дата', task.date, 'date') + field('time', 'Время (Москва)', task.time || '10:00', 'time') +
+        field('name', 'Что нужно сделать?', task.name, 'text', true) + field('phone', 'Телефон', task.phone, 'tel') +
+        field('date', 'Дата', task.date, 'date', true) + field('time', 'Время (Москва)', task.time || '10:00', 'time', true) +
         field('topic', 'Тема / следующий шаг', task.topic) +
         `<label>Контрагент<select name="partner">${options([['', 'Без привязки'], ...partners.map(p => [p.id, p.name])], task.partner)}</select></label>
         ${assignment}<label>Повтор<select name="repeat">${options(repeatOptions, task.repeat)}</select></label>
