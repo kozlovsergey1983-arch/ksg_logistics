@@ -136,6 +136,91 @@ class CRMTest(unittest.TestCase):
         restricted = worker.get(path, query_string={'snapshot': own['snapshot']}).json
         self.assertEqual((restricted['taskCount'], restricted['due'], restricted['reminders']), (0, [], []))
 
+    def test_cold_call_batch_mobile_callback_and_conversion(self):
+        from datetime import datetime, timedelta
+        from crm_workspace import MOSCOW
+
+        worker, worker_id = self.ready_member()
+        mobile = self.app.test_client()
+        self.login(mobile, 'mobile:worker', 'worker-changed-test-password')
+        tomorrow = (datetime.now(MOSCOW).date()+timedelta(days=1)).isoformat()
+        company_data = dict(name='Перспективная компания', phone='+79991234567', inn='1234567890')
+        created = self.post(self.owner, '/api/cold/companies', company_data)
+        self.assertEqual(created.status_code, 200, created.json)
+        cid = created.json['id']
+        path = '/api/cold/company/'+cid
+        self.assertEqual(self.post(self.owner, '/api/cold/companies', {**company_data,'phone':'89991234567'}).status_code, 409)
+        self.assertEqual(worker.get('/api/cold/companies').json['total'], 0)
+        self.assertEqual(worker.get(path).status_code, 404)
+        self.assertEqual(self.post(worker,'/api/cold/companies',company_data).status_code,403)
+        self.assertEqual(self.post(worker,'/api/cold/batches',{}).status_code,403)
+
+        selection = self.owner.get('/api/cold/companies').json['selection']
+        assignment = dict(filters={}, selection=selection, assignee=worker_id, date=tomorrow, time='14:00')
+        batch = self.post(self.owner, '/api/cold/batches', assignment)
+        self.assertEqual(batch.status_code, 200, batch.json)
+        bid, tid = batch.json['batchId'], batch.json['taskId']
+        self.assertEqual(self.post(self.owner, '/api/cold/batches', assignment).status_code, 409)
+        self.assertEqual(mobile.get('/api/cold/batches/'+bid).json['total'], 1)
+        task_state = mobile.get('/api/state').json
+        self.assertEqual(self.write(mobile, dict(revision=task_state['revision'],
+                                                data=dict(taskId=tid,done=True))).status_code,403)
+        card = mobile.get(path).json['company']
+        self.assertEqual(self.post(mobile,path+'/result',dict(status='callback',version=card['version'])).status_code,400)
+        payload=dict(status='callback',version=card['version'],date=tomorrow,time='15:00',comment='После обеда')
+        saved = self.post(mobile,path+'/result',payload)
+        self.assertEqual(saved.status_code,200,saved.json)
+        self.assertEqual(self.post(mobile,path+'/result',payload).status_code,409)
+        self.assertEqual(worker.get('/api/cold/batches/'+bid).json['done'],1)
+        state = self.owner.get('/api/state').json
+        self.assertFalse(any(row['id']==cid for row in state['data']['partners']))
+        self.assertFalse(any(row.get('partner')==cid for row in state['data']['notes']))
+        self.assertTrue(any(row.get('coldCompanyId')==cid and not row['done'] for row in state['data']['calls']))
+        self.assertIn('После обеда',mobile.get(path).json['history'][0]['text'])
+        self.assertEqual(self.post(worker,path+'/promote',{}).status_code,403)
+        deal = self.post(worker,path+'/promote',dict(createDeal=True,origin='Москва',destination='Казань'))
+        self.assertEqual(deal.status_code,200,deal.json)
+        state = self.owner.get('/api/state').json['data']
+        self.assertEqual(next(row for row in state['partners'] if row['id']==cid)['workById'],worker_id)
+        self.assertEqual(next(row for row in state['deals'] if row['id']==deal.json['dealId'])['partnerId'],cid)
+        self.assertTrue(any(row.get('partner')==cid and 'После обеда' in row['text'] for row in state['notes']))
+        self.assertEqual(worker.get('/api/cold/companies').json['total'],0)
+        self.assertEqual(self.post(self.owner,'/api/cold/move',dict(ids=[cid])).json['skipped'],[cid])
+
+    def test_cold_import_pagination_and_existing_contacts_move(self):
+        import io
+        from openpyxl import Workbook
+
+        state = self.owner.get('/api/state').json
+        state['data']['partners'].append(dict(id='old-cold',name='Из старой базы',phone='+79998887766'))
+        state['data']['notes'].append(dict(id='old-call',partner='old-cold',date='2026-12-10',text='Первичный звонок'))
+        self.assertEqual(self.write(self.owner,state).status_code,200)
+        result = self.post(self.owner,'/api/cold/move',dict(ids=['old-cold']))
+        self.assertEqual(result.json['moved'],['old-cold'])
+        self.assertEqual(self.owner.get('/api/cold/company/old-cold').json['history'][0]['text'],'Первичный звонок')
+        book = Workbook()
+        sheet = book.active
+        sheet.append(['Компания','Телефон'])
+        for index in range(43):
+            sheet.append([f'Тест {index:02d}', f'+790000000{index:02d}'])
+        sheet.append(['Совпадение','89998887766'])
+        sheet.append(['Без телефона',''])
+        def upload_cold(commit):
+            stream = io.BytesIO()
+            book.save(stream)
+            stream.seek(0)
+            csrf = self.owner.get('/api/session').json['csrf']
+            return self.owner.post('/api/cold/import',data=dict(commit=commit,file=(stream,'test.xlsx')),
+                headers={'X-CSRF-Token':csrf})
+        preview = upload_cold('0')
+        self.assertEqual(preview.status_code,200,preview.json)
+        self.assertEqual(tuple(preview.json[k] for k in ('addedCount','duplicateCount','errorCount')),(43,1,1))
+        self.assertEqual(self.owner.get('/api/cold/companies').json['total'],1)
+        self.assertEqual(upload_cold('1').status_code,200)
+        self.assertEqual(len(self.owner.get('/api/cold/companies').json['companies']),40)
+        self.assertEqual(len(self.owner.get('/api/cold/companies?page=2').json['companies']),4)
+        self.assertEqual(self.owner.get('/api/cold/companies',query_string={'q':'Тест 42'}).json['total'],1)
+
     def test_quick_task_without_deadline_and_deal_scope(self):
         worker, worker_id = self.ready_member()
         state = self.owner.get('/api/state').json

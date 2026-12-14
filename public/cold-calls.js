@@ -1,0 +1,283 @@
+const coldStatuses = [['new','Не звонили'],['callback','Перезвонить'],['interest','Есть интерес'],
+ ['unreachable','Не дозвонились'],['refused','Отказ']];
+const coldLabels = Object.fromEntries(coldStatuses);
+let coldFilters = {q:'',status:'',assignment:''}, coldPage = 1, coldSelected = new Set();
+let coldRequest = 0, coldSearchTimer, coldActor, coldTotal = 0, coldSelection = '';
+let partnerSearchValue = '', partnerPage = 1, partnerSearchTimer, partnerSelected = new Set();
+
+function resetColdSession(){
+ ++coldRequest;clearTimeout(coldSearchTimer);clearTimeout(partnerSearchTimer);
+ coldActor=null;coldSelected.clear();partnerSelected.clear();partnerSearchValue='';partnerPage=1;
+}
+function partnerTabs(active) {
+ return `<div class="chips cold-tabs" role="group" aria-label="База компаний">
+  ${canOpen('partners')?`<button aria-pressed="${active==='partners'}" onclick="go('Контрагенты')">Контрагенты</button>`:''}
+  ${canOpen('cold')?`<button aria-pressed="${active==='cold'}" onclick="go('База обзвона')">База обзвона</button>`:''}
+ </div>`;
+}
+function companyPager(pageNo, total, action) {
+ const last = Math.max(1,Math.ceil(total/40));
+ return last===1?'':`<div class="actions cold-pager" aria-label="Страницы">
+  <button ${pageNo<=1?'disabled':''} onclick="${action}(${pageNo-1})">←</button>
+  <span>Страница ${pageNo} из ${last}</span><button ${pageNo>=last?'disabled':''} onclick="${action}(${pageNo+1})">→</button></div>`;
+}
+function renderColdCalls(root) {
+ if(coldActor!==currentUser.id){
+  coldActor=currentUser.id;
+  coldFilters={q:'',status:'',assignment:''};coldPage=1;coldSelected.clear();coldTotal=0;
+ }
+ root.innerHTML=heading('База обзвона','Потенциальные клиенты и перевозчики.',
+  `<div class="actions">${canAct('cold.edit')?addbtn('Добавить компанию','coldEdit()'):''}
+   ${canAct('cold.import')?'<button onclick="coldImport()">Импорт Excel</button>':''}
+   ${canAct('cold.export')?`<a class="link" id="coldExport" href="/api/cold/export?${esc(new URLSearchParams(coldFilters))}">Экспорт</a>`:''}</div>`)
+  +partnerTabs('cold')+`<section class="panel">
+  <div class="cold-filters">
+   <label>Поиск<input id="coldSearch" value="${esc(coldFilters.q)}" placeholder="Компания, ИНН или телефон"></label>
+   <label>Статус<select id="coldStatus">${options([['','Все статусы'],...coldStatuses],coldFilters.status)}</select></label>
+   <label>Ответственный<select id="coldAssignment">${options([['','Все доступные'],['mine','Мои компании'],
+    ...(canAct('cold.view_queue')||canAct('cold.view_all')?[['queue','Без ответственного']]:[])],coldFilters.assignment)}</select></label>
+  </div><div id="coldList" aria-live="polite">Загрузка…</div></section>`;
+ const filters = () => {
+  coldFilters={q:$('#coldSearch').value,status:$('#coldStatus').value,assignment:$('#coldAssignment').value};
+  coldPage=1;
+  if($('#coldExport'))$('#coldExport').href='/api/cold/export?'+new URLSearchParams(coldFilters);
+  loadColdList();
+ };
+ $('#coldSearch').oninput=()=>{clearTimeout(coldSearchTimer);++coldRequest;coldSearchTimer=setTimeout(()=>{if($('#coldSearch'))filters()},250)};
+ $('#coldStatus').onchange=$('#coldAssignment').onchange=()=>{clearTimeout(coldSearchTimer);filters()};
+ loadColdList();
+}
+function coldTurnPage(next) {coldPage=next;loadColdList()}
+async function loadColdList() {
+ const panel=$('#coldList');
+ if(!panel)return;
+ const seq=++coldRequest;
+ try {
+  const result=await api('/cold/companies?'+new URLSearchParams({...coldFilters,page:coldPage}));
+  if(seq!==coldRequest||!panel.isConnected)return;
+  coldPage=result.page;coldTotal=result.total;coldSelection=result.selection;
+  const assign=canAct('cold.assign')&&canOpen('tasks');
+  panel.innerHTML=`${assign?`<div class="actions cold-toolbar">
+   <button onclick="coldSelectPage(this)">Выбрать страницу</button>
+   <button onclick="coldAssign('picked')" data-cold-picked>Назначить выбранные</button>
+   <button onclick="coldAssign('filtered')" ${coldTotal?'':'disabled'}>Назначить все по фильтру (${coldTotal})</button>
+   <button onclick="coldAssign('next')">Взять следующие из очереди</button></div>`:''}
+   <div class="tablewrap"><table><thead><tr>${assign?'<th scope="col">Выбор</th>':''}
+   <th scope="col">Компания</th><th scope="col">Статус</th><th scope="col">Ответственный</th><th scope="col"></th></tr></thead><tbody>
+   ${result.companies.map(c=>`<tr>${assign?`<td><input type="checkbox" data-cold-select="${esc(c.id)}" aria-label="Выбрать ${esc(c.name)}" ${coldSelected.has(c.id)?'checked':''}></td>`:''}
+   <td><button class="link" onclick="coldOpen('${esc(c.id)}')">${esc(c.name)}</button>
+   <small>${[c.city,c.phone].filter(Boolean).map(esc).join(' · ')}</small></td>
+   <td><span class="badge ${c.status==='interest'?'green':c.status==='callback'?'amber':''}">${esc(coldLabels[c.status])}</span>
+   ${c.nextAt?`<small>${esc(c.nextAt.replace('T',' '))} МСК</small>`:''}</td>
+   <td>${esc(c.assignee?(result.people[c.assignee]||'Назначен'):'Не назначен')}</td>
+   <td>${partnerCallButton({...c,id:'cold_'+c.id})}</td></tr>`).join('')}
+   </tbody></table></div>${result.total?'':'<p class="help">Компаний по этим фильтрам нет.</p>'}
+   ${companyPager(coldPage,result.total,'coldTurnPage')}`;
+  for(const box of panel.querySelectorAll('[data-cold-select]')){
+   box.onchange=()=>{if(box.checked)coldSelected.add(box.dataset.coldSelect);else coldSelected.delete(box.dataset.coldSelect);coldSelectionLabel()};
+  }
+  coldSelectionLabel();
+ }catch(error){if(seq===coldRequest&&panel.isConnected)panel.textContent=error.message}
+}
+function coldSelectionLabel() {
+ const button=$('[data-cold-picked]');
+ if(!button)return;
+ button.disabled=!coldSelected.size;
+ button.textContent=`Назначить выбранные (${coldSelected.size})`;
+}
+function coldSelectPage(button) {
+ const boxes=[...$('#coldList').querySelectorAll('[data-cold-select]')];
+ const check=boxes.some(box=>!box.checked);
+ for(const box of boxes){box.checked=check;box.onchange()}
+ button.textContent=check?'Снять выбор со страницы':'Выбрать страницу';
+}
+function coldFieldCheck(form, name, message) {
+ const input=form.elements.namedItem(name);
+ if(input.value.trim())return true;
+ showFieldError(input,message);input.focus();return false;
+}
+function coldBindSubmit(handler) {
+ const editor=$('#modal form');
+ editor.noValidate=true;
+ editor.addEventListener('input',event=>showFieldError(event.target,''));
+ editor.onsubmit=async event=>{
+  event.preventDefault();
+  const submit=editor.querySelector('button[type=submit],button.primary');
+  if(submit.disabled)return;
+  submit.disabled=true;
+  const error=editor.querySelector('[data-cold-error]');
+  if(error)error.textContent='';
+  try{await handler(editor)}
+  catch(e){if(error)error.textContent=e.message;else toast(e.message)}
+  finally{submit.disabled=false}
+ };
+}
+function coldForm(title, content, handler) {
+ form(title,content+'<p class="help" role="alert" data-cold-error></p>','void 0');
+ coldBindSubmit(handler);
+}
+async function coldEdit(c=null) {
+ const company=c||{};
+ coldForm(c?'Редактировать компанию':'Новая компания для обзвона',
+  field('name','Компания',company.name,'text',true)+field('phone','Телефон',company.phone,'tel',true)+
+  field('inn','ИНН',company.inn)+field('city','Город',company.city)+field('contact','Контактное лицо',company.contact)+
+  select('role','Тип',['Грузоотправитель','Перевозчик','Оба'],company.role||'Грузоотправитель'),async editor=>{
+   if(!coldFieldCheck(editor,'name','Укажи название компании')||!coldFieldCheck(editor,'phone','Укажи телефон'))return;
+   await api('/cold/companies'+(c?'/'+encodeURIComponent(c.id):''),c?'PATCH':'POST',{...values(editor),version:company.version});
+   closeModal();await loadColdList();toast('Компания сохранена');
+  });
+}
+async function coldOpen(id) {
+ try{
+  const actor=currentUser;
+  const {company:c,history}=await api('/cold/company/'+encodeURIComponent(id));
+  if(actor!==currentUser)return;
+  if(c.status==='promoted'&&canOpen('partners')){
+   await ensureWorkspace();
+   if(actor===currentUser&&db.partners.some(partner=>partner.id===id))partnerForm(id);
+   return;
+  }
+  show(`<h2>${esc(c.name)}</h2><p>${[c.city,c.phone,c.inn].filter(Boolean).map(esc).join(' · ')}</p>
+   <span class="badge">${esc(coldLabels[c.status]||'В работе')}</span>
+   <div class="actions">${c.status==='promoted'?'':partnerCallButton({...c,id:'cold_'+c.id})}
+   ${canAct('cold.result')&&c.status!=='promoted'&&(!c.assignee||c.assignee===actor.id)?'<button data-cold-result>Записать результат</button>':''}
+   ${canAct('cold.edit')&&c.status!=='promoted'?'<button data-cold-edit>Изменить</button>':''}
+   ${canAct('cold.promote')&&canOpen('partners')&&c.status!=='promoted'?'<button data-cold-promote>Перевести в работу</button>':''}
+   ${canAct('cold.result')&&canOpen('partners')&&canOpen('deals')&&c.status!=='promoted'&&(actor.role!=='member'||c.assignee===actor.id)?'<button data-cold-deal>Создать сделку</button>':''}
+   ${canAct('cold.delete')&&c.status!=='promoted'?'<button data-cold-delete>Исключить из обзвона</button>':''}</div>
+   <h3>История звонков</h3>${history.map(n=>`<div class="row"><span style="white-space:pre-wrap">${esc(n.text)}</span><small>${esc(new Date(n.date).toLocaleString('ru-RU',{timeZone:'Europe/Moscow'}))}</small></div>`).join('')||'<p class="help">Записей пока нет.</p>'}
+   <button onclick="closeModal()">Закрыть</button>`);
+  const actions={'result':()=>coldResult(c),'edit':()=>coldEdit(c),'promote':()=>coldPromote(c).catch(error=>toast(error.message)),
+   'deal':()=>coldDeal(c),'delete':()=>coldDelete(c)};
+  for(const [key,handler] of Object.entries(actions)){
+   const button=$('[data-cold-'+key+']');if(button)button.onclick=handler;
+  }
+ }catch(error){toast(error.message)}
+}
+async function openColdResultAfterCall(cid) {
+ if(!canAct('cold.result'))return;
+ try {
+  const actor=currentUser;
+  const {company}=await api('/cold/company/'+encodeURIComponent(cid));
+  if(actor===currentUser&&(!company.assignee||company.assignee===actor.id)&&company.status!=='promoted')coldResult(company);
+ }catch(error){toast(error.message)}
+}
+function coldResult(c) {
+ if(!canAct('cold.result'))return;
+ coldForm('Результат звонка',`<label class="cold-wide">Результат звонка
+  <select name="status" required><option value="">Выбери результат</option>${options(coldStatuses.slice(1),'')}</select></label>
+  <div class="cold-callback cold-wide" hidden>
+   ${field('date','Дата *',today(),'date')}${field('time','Время *','','time')}
+  </div>
+  <details class="cold-wide"><summary>Добавить комментарий</summary>
+   <label>Комментарий<textarea name="comment" maxlength="1000" rows="2"></textarea></label>
+  </details>`,async editor=>{
+   if(!coldFieldCheck(editor,'status','Выбери результат звонка'))return;
+   const body=values(editor);
+   if(body.status==='callback'&&(!coldFieldCheck(editor,'date','Укажи дату')||!coldFieldCheck(editor,'time','Укажи время')))return;
+   await api('/cold/company/'+encodeURIComponent(c.id)+'/result','POST',{...body,version:c.version});
+   closeModal();
+   if(page==='База обзвона')await loadColdList();
+   else if(workspaceIsLoaded()){await loadState();render()}
+   toast('Результат записан');
+   if(body.status==='interest')await coldOpen(c.id);
+  });
+ const editor=$('#modal form');
+ editor.elements.status.onchange=()=>{editor.querySelector('.cold-callback').hidden=editor.elements.status.value!=='callback'};
+ editor.elements.status.focus();
+}
+async function coldPromote(c, route=null) {
+ try{
+  const result=await api('/cold/company/'+encodeURIComponent(c.id)+'/promote','POST',route?{...route,createDeal:true}:{});
+  closeModal();coldSelected.delete(c.id);
+  if(workspaceIsLoaded()||route)await loadState();
+  if(route){go('Сделки');viewDeal(result.dealId)}else await loadColdList();
+  toast(route?'Сделка создана':'Компания переведена в контрагенты');
+ }catch(error){throw error}
+}
+function coldDeal(c) {
+ coldForm('Первая сделка',field('origin','Откуда','','text',true)+field('destination','Куда','','text',true),async editor=>{
+  if(!coldFieldCheck(editor,'origin','Укажи пункт погрузки')||!coldFieldCheck(editor,'destination','Укажи пункт выгрузки'))return;
+  await coldPromote(c,values(editor));
+ });
+}
+async function coldDelete(c) {
+ if(!confirm('Исключить компанию из базы обзвона?'))return;
+ try{
+  await api('/cold/company/'+encodeURIComponent(c.id),'DELETE',{version:c.version});
+  closeModal();coldSelected.delete(c.id);await loadColdList();
+ }catch(error){toast(error.message)}
+}
+async function coldAssign(mode) {
+ const ids=[...coldSelected];
+ const filters={...coldFilters};
+ const selection=coldSelection;
+ try{
+  const {users}=await api('/cold/assignees');
+  const label=mode==='picked'?String(ids.length):mode==='filtered'?String(coldTotal):'Из очереди';
+  coldForm('Назначить обзвон',`<p class="cold-wide">Компании: ${label}</p>
+   <label>Исполнитель *<select name="assignee"><option value="">Выбери сотрудника</option>${options(users.map(u=>[u.id,u.name]),'')}</select></label>
+   ${field('date','Крайний срок *',today(),'date')}${field('time','Время (МСК) *','17:00','time')}
+   ${mode==='next'?'<label>Размер партии *<input name="count" type="number" min="1" max="1000" value="20"></label>':''}
+   <label class="cold-wide">Поручение<textarea name="topic" maxlength="1000" rows="2"></textarea></label>
+   ${canAct('cold.reassign')&&mode!=='next'?'<label class="cold-wide"><input name="reassign" type="checkbox">Переназначить уже назначенные компании</label>':''}`,async editor=>{
+    if(!['assignee','date','time'].every(name=>coldFieldCheck(editor,name,'Заполни обязательное поле')))return;
+    const value=values(editor);
+    const payload={assignee:value.assignee,date:value.date,time:value.time,topic:value.topic,reassign:editor.elements.reassign?.checked===true};
+    if(mode==='picked')payload.ids=ids;else payload.filters=filters;
+    if(mode==='filtered')payload.selection=selection;
+    if(mode==='next'){payload.count=Number(value.count);payload.filters={...filters,assignment:'queue'};}
+    const result=await api('/cold/batches','POST',payload);
+    coldSelected.clear();closeModal();if(workspaceIsLoaded())await loadState();await loadColdList();
+    toast('Поручение создано · '+result.count);
+   });
+ }catch(error){toast(error.message)}
+}
+async function openColdBatch(id) {
+ try{
+  const {companies,total,done,released}=await api('/cold/batches/'+encodeURIComponent(id));
+  show(`<h2>Поручение на обзвон</h2><p>Обзвонено ${done} из ${total}${released?' · Передано другим: '+released:''}</p>
+   ${companies.map(c=>`<div class="row"><div><strong>${esc(c.name)}</strong><small>${esc(c.phone)}</small></div>
+    <div class="actions"><span class="badge">${esc(c.batchState==='released'?'Передано':coldLabels[c.status]||'В работе')}</span>
+    ${c.batchState==='pending'?partnerCallButton({...c,id:'cold_'+c.id}):''}
+    <button onclick="coldOpen('${esc(c.id)}')">Карточка</button></div></div>`).join('')}
+   <button onclick="closeModal()">Закрыть</button>`);
+ }catch(error){toast(error.message)}
+}
+async function coldImport() {
+ coldForm('Импорт базы обзвона',`<label class="cold-wide">Файл .xlsx *<input name="file" type="file" accept=".xlsx"></label>
+  <p class="help cold-wide">Столбцы «Компания» и «Телефон» обязательны. Дополнительно можно указать ИНН, город и контактное лицо.</p>
+  <div class="cold-wide" data-cold-preview></div>`,async editor=>{
+   if(!coldFieldCheck(editor,'file','Выбери файл Excel'))return;
+   const payload=new FormData(editor);
+   const preview=editor.querySelector('[data-cold-preview]');
+   const submit=editor.querySelector('.primary');
+   const commit=submit.dataset.ready==='yes';
+   payload.set('commit',commit?'1':'0');
+   const result=await multipart('/cold/import',payload);
+   if(commit){closeModal();await loadColdList();toast('Добавлено компаний: '+result.addedCount);return}
+   preview.innerHTML=`<p>Готово к импорту: ${result.addedCount}. Совпадения: ${result.duplicateCount}. Ошибки: ${result.errorCount}.</p>
+   <ul>${[...result.duplicates.map(r=>({...r,reason:'Совпадение'})),...result.errors].slice(0,20)
+   .map(r=>`<li>Запись ${r.row} · ${esc(r.name)} · ${esc(r.reason)}</li>`).join('')}</ul>`;
+   if(result.addedCount){submit.dataset.ready='yes';submit.textContent='Импортировать'}
+  });
+ const editor=$('#modal form'), submit=editor.querySelector('.primary');
+ submit.textContent='Проверить файл';
+ editor.elements.file.onchange=()=>{delete submit.dataset.ready;submit.textContent='Проверить файл';editor.querySelector('[data-cold-preview]').textContent=''};
+}
+
+function partnerTurnPage(next){partnerPage=next;partnerRows(partnerSearchValue)}
+function updatePartnerSelection(){
+ const button=$('[data-partner-move]');
+ if(!button)return;
+ button.disabled=!partnerSelected.size;
+ button.textContent='В базу обзвона ('+partnerSelected.size+')';
+}
+async function movePartnersToCold(){
+ if(!partnerSelected.size||!confirm('Перенести выбранные компании в базу обзвона?'))return;
+ try{
+  const result=await api('/cold/move','POST',{ids:[...partnerSelected]});
+  partnerSelected.clear();await loadState();render();
+  toast(`Перенесено: ${result.moved.length}. Пропущено: ${result.skipped.length}`);
+ }catch(error){toast(error.message)}
+}
