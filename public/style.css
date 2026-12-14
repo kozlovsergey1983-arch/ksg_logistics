@@ -404,3 +404,8 @@ body.ksg-mobile .mobile-brand::before{
 .task-deadline-history ol{padding-inline-start:20px}
 .task-deadline-history li{margin-block:10px;overflow-wrap:anywhere}
 .task-deadline-history small{display:block;color:#546472}
+
+.task-control-filter{max-width:320px}
+.task-control-row{gap:12px;flex-wrap:wrap}
+.task-control-row>div:first-child{min-width:0;overflow-wrap:anywhere;flex:1 1 270px}
+.task-control-row p{margin-block:6px}

@@ -76,6 +76,15 @@ def apply_deadline_change(q, task, prior, user):
         task['date'], task['time'] = old
 
 
+def pending_deadlines(q):
+    rows = q("""SELECT id,task_id,created,next_date,next_time,reason,requested_by
+                FROM task_deadline_events WHERE status='pending' ORDER BY created,id""").fetchall()
+    return {row['task_id']: dict(id=row['id'], proposed=[row['next_date'], row['next_time']],
+                                reason=row['reason'], requestedBy=row['requested_by'],
+                                created=row['created'] // 1000000)
+            for row in rows}
+
+
 def deadline_history(q, task):
     rows = q('SELECT * FROM task_deadline_events WHERE task_id=? ORDER BY created,id',
              (task['id'],)).fetchall()

@@ -1359,9 +1359,12 @@ const taskFilters = [
  ['tomorrow','Завтра'],['week','На 7 дней'],['late','Просрочено'],['no-date','Без срока'],['done','Выполнено']
 ];
 function renderTasks(root){
+ if(taskControlOpen&&currentUser.role!=='member')return renderTaskControl(root);
+ taskControlOpen=false;
  root.innerHTML=heading('Задачи и звонки','Время — московское.',
   `<div class="actions">${addbtn('Новая задача',"callForm('',{quick:true})")}
-   <button onclick="callForm('',{kind:'Звонок',quick:true})">Запланировать звонок</button></div>`)+
+   <button onclick="callForm('',{kind:'Звонок',quick:true})">Запланировать звонок</button>
+   ${currentUser.role!=='member'?'<button onclick="taskControlOpen=true;render()">Контроль поручений</button>':''}</div>`)+
   `<section class="panel"><div class="chips task-status-filters" aria-label="Фильтр задач">
    ${taskFilters.map(([value,label])=>`<button aria-pressed="${taskStatusFilter===value}" onclick="taskStatusFilter='${value}';render()">${label}</button>`).join('')}
   </div><label>Тип<select onchange="taskTypeFilter=this.value;render()">${['Все',...taskTypes].map(t=>`<option ${t===taskTypeFilter?'selected':''}>${t}</option>`).join('')}</select></label>

@@ -67,6 +67,80 @@ function bindTaskParts(editor, task){
 
 const deadlineText = ([date, time]) => date ? [date, time].filter(Boolean).join(' · ') : 'Без срока';
 
+let taskControlOpen=false;
+let taskControlGroup='requests';
+let taskControlAssignee='';
+
+function renderTaskControl(root){
+    root.innerHTML=heading('Контроль поручений','Ближайшие сроки — сегодня и следующие шесть дней, по Москве.',
+        `<div class="actions"><button type="button" onclick="taskControlOpen=false;render()">К задачам и звонкам</button>
+         <button type="button" onclick="render()">Обновить</button></div>`)+
+        '<section class="panel task-control" aria-label="Контроль поручений"><p role="status">Загрузка…</p></section>';
+    loadTaskControl(root.querySelector('.task-control'));
+}
+
+async function loadTaskControl(panel){
+    try{
+        const data=await api('/calls/control');
+        if(!panel.isConnected)return;
+        const groups=[['requests','Запросы на перенос'],['overdue','Просрочено'],['upcoming','Ближайшие сроки']];
+        const assignees=new Map(groups.flatMap(([key])=>data[key].map(item=>['user:'+item.assigneeId,item.assignee])));
+        const draw=()=>{
+            const relevant=key=>data[key].filter(item=>!taskControlAssignee||'user:'+item.assigneeId===taskControlAssignee);
+            if(taskControlAssignee&&!assignees.has(taskControlAssignee))taskControlAssignee='';
+            const items=relevant(taskControlGroup);
+            panel.innerHTML=`<label class="task-control-filter">Исполнитель<select data-control-assignee>
+                ${options([['','Все исполнители'],...assignees],taskControlAssignee)}</select></label>
+              <div class="chips" aria-label="Состояние поручений">${groups.map(([key,label])=>
+                `<button type="button" data-control-group="${key}" aria-pressed="${key===taskControlGroup}">
+                  ${label} · ${relevant(key).length}</button>`).join('')}</div>
+              ${items.map(item=>`<article class="row task-control-row" data-control-task="${esc(item.id)}">
+                <div><strong>${esc(item.name)}</strong><small>${esc(item.assignee)} · ${esc(deadlineText(item.deadline))}</small>
+                ${item.request?`<p>Предложен срок: <strong>${esc(deadlineText(item.request.proposed))}</strong></p>
+                   <p>${esc(item.request.reason)}</p><small>Запросил: ${esc(item.request.requestedBy)}</small>`:''}</div>
+                <div class="actions">
+                  <button type="button" data-control-open>Открыть задачу</button>
+                  ${item.request?'<button type="button" class="primary" data-control-decide="approved">Согласовать</button><button type="button" data-control-decide="rejected">Отклонить</button>':''}
+                </div></article>`).join('')||'<p class="empty">В этой группе нет задач</p>'}`;
+            const select=panel.querySelector('[data-control-assignee]');
+            select.onchange=()=>{
+                taskControlAssignee=select.value;
+                draw();
+                panel.querySelector('[data-control-assignee]').focus();
+            };
+            for(const button of panel.querySelectorAll('[data-control-group]')){
+                button.onclick=()=>{
+                    taskControlGroup=button.dataset.controlGroup;
+                    draw();
+                    panel.querySelector('[data-control-group][aria-pressed=true]').focus();
+                };
+            }
+            const byId=new Map(items.map(item=>[item.id,item]));
+            for(const button of panel.querySelectorAll('[data-control-open],[data-control-decide]')){
+                button.onclick=async()=>{
+                    if(busy)return;
+                    const item=byId.get(button.closest('[data-control-task]').dataset.controlTask);
+                    const actions=button.closest('.actions').querySelectorAll('button');
+                    actions.forEach(action=>action.disabled=true);
+                    try{
+                        await loadState();
+                        if(!panel.isConnected)return;
+                        const task=db.calls.find(record=>record.id===item.id);
+                        if(!task){toast('Задача больше недоступна');render();return;}
+                        if(button.hasAttribute('data-control-open'))await callForm(task.id);
+                        else {
+                            await put('calls',{...task,deadlineDecision:button.dataset.controlDecide,deadlineRequestId:item.request.id});
+                            if(panel.isConnected)await loadTaskControl(panel);
+                        }
+                    }catch(error){toast(error.message);}
+                    finally{actions.forEach(action=>action.disabled=false);}
+                };
+            }
+        };
+        draw();
+    }catch(error){if(panel.isConnected)panel.textContent=error.message;}
+}
+
 function bindDeadlineFields(editor, task){
     if (!task.id) return;
     const history=editor.querySelector('[data-deadline-history]');

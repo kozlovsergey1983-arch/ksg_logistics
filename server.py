@@ -12,6 +12,7 @@ import uuid
 import urllib.request
 import urllib.error
 from contextlib import contextmanager
+from datetime import datetime, timedelta
 from pathlib import Path
 
 from ai_logistics import AI_SCHEMA, register_ai_logistics
@@ -24,8 +25,8 @@ from crm_deal_reminders import DEAL_REMINDER_SCHEMA, idle_deals, start_deal_acti
 from crm_contracts import CONTRACT_SCHEMA, register_contracts
 from crm_chat import CHAT_SCHEMA, register_chat
 from crm_push import PUSH_SCHEMA, register_push
-from crm_task_deadlines import DEADLINE_SCHEMA, can_manage_deadline, deadline_history
-from crm_workspace import in_call_queue, normalize_partners, partner_transitions, repeat_task, task_transitions, validate_partner
+from crm_task_deadlines import DEADLINE_SCHEMA, can_manage_deadline, deadline_history, pending_deadlines
+from crm_workspace import MOSCOW, in_call_queue, normalize_partners, partner_transitions, repeat_task, task_transitions, validate_partner
 from excel_import import read_contacts, merge_contacts
 
 from documents import DOCUMENT_SCHEMA, register_documents
@@ -416,6 +417,44 @@ def create_app(config=None):
             if task is None or (g.user['role'] == 'member' and task.get('assigneeId') != g.user['id']):
                 abort(404, 'Задача недоступна')
             return jsonify(**deadline_history(q, task), canManage=can_manage_deadline(task, g.user))
+
+    @app.get('/api/calls/control')
+    def task_control():
+        require_section('tasks')
+        admin()
+        with db() as q:
+            workspace = json.loads(q('SELECT data FROM workspace WHERE id=1').fetchone()['data'])
+            names = {row['id']: row['name'] for row in q('SELECT id,name FROM users').fetchall()}
+            pending = pending_deadlines(q)
+        archived = {partner['id'] for partner in workspace['partners'] if partner.get('archived')}
+        now = datetime.now(MOSCOW)
+        week_end = now.date() + timedelta(days=6)
+        requests, overdue, upcoming = [], [], []
+        for task in workspace['calls']:
+            if (task.get('done') or task.get('workStatus') == 'cancelled'
+                    or task.get('deletionRequested') or not in_call_queue(task, archived)):
+                continue
+            date, time_value = task.get('date') or '', task.get('time') or ''
+            owner_id = task.get('assigneeId') or ''
+            item = dict(id=task['id'], name=task['name'], assigneeId=owner_id,
+                        assignee=names.get(owner_id, 'Сотрудник недоступен') if owner_id else 'Без исполнителя',
+                        deadline=[date, time_value])
+            if task['id'] in pending:
+                requests.append(dict(item, request=pending[task['id']]))
+            if not date:
+                continue
+            try:
+                instant = datetime.fromisoformat(f"{date}T{time_value or '00:00'}:00").replace(tzinfo=MOSCOW)
+            except ValueError:
+                continue
+            if instant < now:
+                overdue.append(item)
+            elif instant.date() <= week_end:
+                upcoming.append(item)
+
+        return jsonify(requests=sorted(requests, key=lambda item: item['request']['created']),
+                       overdue=sorted(overdue, key=lambda item: item['deadline']),
+                       upcoming=sorted(upcoming, key=lambda item: item['deadline']))
 
     @app.get('/api/deals/reminders')
     def deal_reminders():
