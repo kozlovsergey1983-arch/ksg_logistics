@@ -5,6 +5,7 @@ import io
 import json
 import re
 import uuid
+import time
 from datetime import datetime, timezone
 
 from flask import abort, g, jsonify, request, Response
@@ -119,11 +120,34 @@ def lock(q):
     q('UPDATE cold_lock SET version=version+1 WHERE id=1')
 
 
+REGISTRY_LABELS = {
+    'ACTIVE': 'Действующая', 'LIQUIDATING': 'В процессе ликвидации',
+    'LIQUIDATED': 'Ликвидирована', 'REORGANIZING': 'В процессе реорганизации',
+    'BANKRUPT': 'Банкротство', 'NOT_FOUND': 'Нет подтверждения в реестре',
+}
+REGISTRY_TTL = 24 * 60 * 60
+
+
+def registry_state(data):
+    inn = re.sub(r'\s+', '', data.get('inn') or '')
+    saved = data.get('coldRegistry')
+    if not isinstance(saved, str) or data.get('coldRegistryInn') != inn:
+        return '', 0, False
+    checked = data.get('coldRegistryAt')
+    if type(checked) is not int:
+        return '', 0, False
+    return saved, checked, saved == 'ACTIVE' and 0 <= time.time()-checked < REGISTRY_TTL
+
+
 def as_company(row):
     data = json.loads(row['data'])
+    status, checked, verified = registry_state(data)
+    callable_company = verified and row['status'] not in ('do_not_call','promoted','removed') and bool(data.get('phone'))
     return {key: data.get(key, '') for key in ('name','phone','inn','role','city','contact','industry')} | {
         'id': row['id'], 'assignee': row['assignee'], 'status': row['status'],
         'nextAt': row['next_at'], 'version': row['version'],
+        'registryStatus': REGISTRY_LABELS.get(status, ''), 'registryCheckedAt': checked,
+        'verified': verified, 'canCall': callable_company,
     }
 
 
@@ -192,7 +216,7 @@ def new_task(actor, assignee, day, hour, name, **details):
                 done=False, workStatus='open', **details)
 
 
-def register_cold_calls(app, db, audit, validate):
+def register_cold_calls(app, db, audit, validate, lookup_registry):
     @app.get('/api/cold/companies')
     def cold_list():
         with db() as q:
@@ -203,8 +227,8 @@ def register_cold_calls(app, db, audit, validate):
             people = ({u['id']: u['name'] for u in q('SELECT id,name FROM users').fetchall()}
                       if action_allowed('cold.view_all') else {g.user['id']: g.user['name']})
         return jsonify(companies=rows[start:start+PAGE_SIZE], total=len(rows), page=page, people=people,
-                       selection=selection_key([row for row in rows if row['status'] != 'do_not_call']),
-                       assignable=sum(row['status'] != 'do_not_call' for row in rows))
+                       selection=selection_key([row for row in rows if row['canCall']]),
+                       assignable=sum(row['canCall'] for row in rows))
 
     @app.post('/api/cold/companies')
     @app.patch('/api/cold/companies/<cid>')
@@ -240,6 +264,62 @@ def register_cold_calls(app, db, audit, validate):
                 'SELECT created,text FROM cold_notes WHERE company_id=? ORDER BY created DESC,id DESC LIMIT 100',
                 (cid,)).fetchall()]
         return jsonify(company=as_company(row), history=history[:100])
+
+    @app.post('/api/cold/company/<cid>/verify')
+    def cold_verify(cid):
+        if not action_allowed('cold.edit'):
+            require_action('cold.result')
+        with db() as q:
+            row = require_company(q, cid)
+            if row['status'] == 'promoted':
+                abort(409, 'Компания уже переведена в контрагенты')
+            company = as_company(row)
+        inn = re.sub(r'\s+', '', company.get('inn') or '')
+        if not re.fullmatch(r'[0-9]{10}|[0-9]{12}', inn):
+            abort(400, 'Укажи ИНН из 10 или 12 цифр в карточке')
+        records = lookup_registry(inn)
+        statuses = set()
+        for item in records:
+            data = item.get('data') if isinstance(item,dict) else None
+            if isinstance(data,dict) and data.get('inn')==inn:
+                state = data.get('state')
+                status = state.get('status') if isinstance(state,dict) else None
+                if isinstance(status,str):
+                    statuses.add(status)
+        status = next((value for value in ('BANKRUPT','LIQUIDATED','LIQUIDATING','REORGANIZING')
+                       if value in statuses), 'ACTIVE' if statuses=={'ACTIVE'} else 'NOT_FOUND')
+        with db() as q:
+            lock(q)
+            row = require_company(q, cid)
+            if row['version'] != company['version'] or row['status'] == 'promoted':
+                abort(409, 'Карточка изменилась во время проверки. Повтори проверку')
+            data = json.loads(row['data'])
+            data.update(coldRegistry=status,coldRegistryInn=inn,coldRegistryAt=int(time.time()))
+            if status not in ('ACTIVE','NOT_FOUND'):
+                revision, workspace_data = workspace(q)
+                finish_batch_items(q, workspace_data, cid, 'blocked')
+                for task in workspace_data['calls']:
+                    if task.get('coldCompanyId') == cid and not task.get('done'):
+                        task['workStatus'] = 'cancelled'
+                store_workspace(q, revision, workspace_data, validate)
+            q('UPDATE cold_companies SET data=?,version=version+1 WHERE id=?',(encode(data),cid))
+            audit(q,g.user['login'],'Проверка ИНН в базе обзвона',cid+' · '+status)
+        return jsonify(status=REGISTRY_LABELS[status])
+
+    @app.post('/api/cold/company/<cid>/dial')
+    def cold_dial(cid):
+        require_action('cold.result')
+        with db() as q:
+            row = require_company(q,cid)
+            company = as_company(row)
+        if not company['canCall']:
+            abort(409, 'Перед звонком подтверди, что компания действующая')
+        if row['assignee'] and row['assignee'] != g.user['id']:
+            abort(403, 'Звонок начинает ответственный сотрудник')
+        number = re.sub(r'[^+0-9]', '', company['phone'])
+        if not re.fullmatch(r'\+?[0-9]{3,15}',number):
+            abort(400, 'Проверь номер телефона')
+        return jsonify(number=number)
 
     @app.get('/api/cold/assignees')
     def cold_assignees():
@@ -281,7 +361,7 @@ def register_cold_calls(app, db, audit, validate):
                 if not {'cold','tasks'}.issubset(policy['sections']) or 'cold.result' not in policy['actions']:
                     abort(400, 'У сотрудника нет доступа к обзвону и задачам')
             if filters is not None:
-                rows = [row for row in list_companies(q, filters) if row['status'] != 'do_not_call']
+                rows = [row for row in list_companies(q, filters) if row['canCall']]
                 if count is None and selection_key(rows) != value.get('selection'):
                     abort(409, 'Список изменился. Обнови фильтр и проверь выбор')
                 if count is not None:
@@ -296,6 +376,8 @@ def register_cold_calls(app, db, audit, validate):
                 row = require_company(q, cid)
                 if row['status'] in ('promoted','removed','do_not_call') or (row['assignee'] and value.get('reassign') is not True):
                     abort(409, 'Часть компаний уже назначена или перенесена. Обнови список')
+                if not as_company(row)['canCall']:
+                    abort(409, 'Проверь ИНН и телефон каждой компании перед назначением')
                 if row['assignee']:
                     require_action('cold.reassign')
                     if row['assignee'] == assignee:
@@ -324,6 +406,7 @@ def register_cold_calls(app, db, audit, validate):
                         WHERE i.batch_id=? ORDER BY CASE WHEN i.state='pending' THEN 0 ELSE 1 END,c.id""", (bid,)).fetchall()
         return jsonify(total=len(rows), done=sum(row['state'] == 'done' for row in rows),
                        released=sum(row['state'] == 'released' for row in rows),
+                       blocked=sum(row['state'] == 'blocked' for row in rows),
                        companies=[as_company(row) | {'batchState': row['state']} for row in rows if can_see(row)])
 
     @app.post('/api/cold/company/<cid>/result')
@@ -351,6 +434,8 @@ def register_cold_calls(app, db, audit, validate):
                     else:
                         task['done'] = True
             if status == 'callback':
+                if not as_company(row)['canCall']:
+                    abort(409, 'Перед повторным звонком проверь ИНН компании')
                 require_section('tasks')
                 data['calls'].append(new_task(g.user, actor, day, hour, 'Повторный звонок · база обзвона',
                                              coldCompanyId=cid, reminder='0'))
@@ -395,6 +480,8 @@ def register_cold_calls(app, db, audit, validate):
                                    workAt=str(int(datetime.now(timezone.utc).timestamp())))
             if row['status'] == 'do_not_call':
                 company['doNotCall'] = True
+            for key in ('coldRegistry','coldRegistryInn','coldRegistryAt'):
+                company.pop(key,None)
             data['partners'].append(company)
             old_deals = list(data['deals'])
             deal_id = None
@@ -448,6 +535,8 @@ def register_cold_calls(app, db, audit, validate):
                     details.append(dict(id=cid, name=company['name'] if company else '', reason=reason,
                         records=public_links(blockers), restricted=any(not row['visible'] for row in blockers)))
                     continue
+                company = {key:value for key,value in company.items()
+                           if key not in ('coldRegistry','coldRegistryInn','coldRegistryAt')}
                 q("""INSERT INTO cold_companies VALUES (?,?,?,?,?,0)
                      ON CONFLICT(id) DO UPDATE SET data=excluded.data,assignee=excluded.assignee,
                      status=excluded.status,next_at='',version=cold_companies.version+1""",

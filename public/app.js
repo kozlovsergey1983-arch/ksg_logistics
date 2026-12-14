@@ -453,14 +453,16 @@ let pendingPartnerCall=null;
 document.addEventListener('click',event=>{
  const button=event.target.closest('button[data-call-partner]');
  if(!button||!currentUser)return;
- const call={partnerId:button.dataset.callPartner,userId:currentUser.id,number:button.dataset.callNumber};
+ startPartnerDial({partnerId:button.dataset.callPartner,userId:currentUser.id,number:button.dataset.callNumber});
+});
+function startPartnerDial(call){
  if(window.ksgNativePartnerCalls){
   if(window.prompt('ksg-android:dial-partner',JSON.stringify(call))!=='ok')toast('Не удалось открыть приложение «Телефон»');
   return;
  }
  pendingPartnerCall={...call,background:false};
  location.href='tel:'+call.number;
-});
+}
 function checkPartnerCallReturn(){
  if(!pendingPartnerCall)return;
  if(document.hidden||!document.hasFocus()){

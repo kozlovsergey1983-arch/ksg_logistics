@@ -22,13 +22,57 @@ function companyPager(pageNo, total, action) {
   <button ${pageNo<=1?'disabled':''} onclick="${action}(${pageNo-1})">←</button>
   <span>Страница ${pageNo} из ${last}</span><button ${pageNo>=last?'disabled':''} onclick="${action}(${pageNo+1})">→</button></div>`;
 }
+function coldRegistryBadge(c){
+ const label=c.registryStatus||'Не проверено';
+ const stale=c.registryStatus==='Действующая'&&!c.verified;
+ const checked=c.registryCheckedAt?new Date(c.registryCheckedAt*1000)
+  .toLocaleString('ru-RU',{timeZone:'Europe/Moscow',dateStyle:'short',timeStyle:'short'}):'';
+ return `<span class="badge ${c.verified?'green':'amber'}">${esc(label)}${stale?' · проверить снова':''}</span>`
+  +(checked?`<small>Проверено ${esc(checked)} МСК</small>`:'');
+}
+function coldVerificationAction(c){
+ if(c.status==='promoted'||c.status==='do_not_call')return '';
+ if(c.inn&&(canAct('cold.edit')||canAct('cold.result'))){
+  return `<button type="button" onclick="coldVerify('${esc(c.id)}',this)">Проверить ИНН</button>`;
+ }
+ return c.inn?'':`<small>Для проверки нужен ИНН</small>`;
+}
+async function coldVerify(id,button){
+ button.disabled=true;
+ try{
+  const actor=currentUser;
+  const result=await api('/cold/company/'+encodeURIComponent(id)+'/verify','POST',{});
+  if(actor!==currentUser)return;
+  if($('#modal').open)await coldOpen(id);
+  if($('#coldList'))await loadColdList();
+  else if(workspaceIsLoaded()){await loadState();render()}
+  toast(result.status);
+ }catch(error){toast(error.message)}
+ finally{button.disabled=false}
+}
+function coldDialButton(c){
+ if(!c.canCall||!canAct('cold.result')||(c.assignee&&c.assignee!==currentUser.id))return '';
+ return `<button type="button" data-cold-dial="${esc(c.id)}" aria-label="Позвонить: ${esc(c.phone)}">Позвонить</button>`;
+}
+document.addEventListener('click',async event=>{
+ const button=event.target.closest('[data-cold-dial]');
+ if(!button||button.disabled||!currentUser)return;
+ const actor=currentUser;
+ const id=button.dataset.coldDial;
+ button.disabled=true;
+ try{
+  const {number}=await api('/cold/company/'+encodeURIComponent(id)+'/dial','POST',{});
+  if(actor===currentUser&&button.isConnected)startPartnerDial({partnerId:'cold_'+id,userId:actor.id,number});
+ }catch(error){toast(error.message)}
+ finally{button.disabled=false}
+});
 function coldContactDetails(company){
- const copy=company.phone&&!['do_not_call','promoted'].includes(company.status);
+ const copy=company.canCall;
  return `<div class="cold-contact-details">
   <span><b>Сфера</b> ${esc(company.industry)||'Не указана'}</span>
   <span><b>Контакт</b> ${esc(company.contact)||'Не указан'}</span>
   <div class="cold-contact-phone">
-   ${company.phone?`<strong>${esc(company.phone)}</strong>`:'<span>Телефон не указан</span>'}
+   ${copy?`<strong>${esc(company.phone)}</strong>`:company.phone?'<span>Номер доступен после проверки ИНН</span>':'<span>Телефон не указан</span>'}
    ${copy?`<button type="button" class="link" data-cold-copy-phone="${esc(company.phone)}">Копировать номер</button>`:''}
   </div>
  </div>`;
@@ -102,7 +146,7 @@ async function loadColdList() {
    <div class="partner-results"><ul id="coldCompanies" data-view="${coldCompanyView}" class="partner-separated-list" aria-label="Компании для обзвона">
    ${result.companies.map(c=>`<li class="partner-separated-row">
     <div class="partner-row-company">
-     ${assign&&c.status!=='do_not_call'?`<label class="partner-pick"><input type="checkbox" data-cold-select="${esc(c.id)}"
+     ${assign&&c.canCall?`<label class="partner-pick"><input type="checkbox" data-cold-select="${esc(c.id)}"
       aria-label="Выбрать ${esc(c.name)}" ${coldSelected.has(c.id)?'checked':''}></label>`:''}
      <div><small class="partner-row-label">Компания</small><strong>${esc(c.name)}</strong>
      ${c.city?`<small>${esc(c.city)}</small>`:''}</div></div>
@@ -110,10 +154,10 @@ async function loadColdList() {
     <div class="partner-row-status"><small class="partner-row-label">Статус и ответственный</small>
      <span class="badge ${c.status==='interest'?'green':c.status==='callback'?'amber':''}">${esc(coldLabels[c.status])}</span>
      ${c.nextAt?`<small>${esc(c.nextAt.replace('T',' '))} МСК</small>`:''}
-     <small>${esc(c.assignee?(result.people[c.assignee]||'Назначен'):'Не назначен')}</small></div>
+     <small>${esc(c.assignee?(result.people[c.assignee]||'Назначен'):'Не назначен')}</small>${coldRegistryBadge(c)}</div>
     <div class="partner-row-actions"><small class="partner-row-label">Действия</small><div class="actions">
      <button onclick="coldOpen('${esc(c.id)}')">Открыть</button>
-     ${c.status==='do_not_call'?'':partnerCallButton({...c,id:'cold_'+c.id})}</div></div>
+     ${coldDialButton(c)}${!c.verified?coldVerificationAction(c):''}</div></div>
    </li>`).join('')}
    </ul></div>${result.total?'':'<p class="help">Компаний по этим фильтрам нет.</p>'}
    ${companyPager(coldPage,result.total,'coldTurnPage')}`;
@@ -184,7 +228,9 @@ async function coldOpen(id) {
   }
   show(`<h2>${esc(c.name)}</h2><p>${[c.city,c.inn].filter(Boolean).map(esc).join(' · ')}</p>${coldContactDetails(c)}
    <span class="badge">${esc(coldLabels[c.status]||'В работе')}</span>
-   <div class="actions">${['promoted','do_not_call'].includes(c.status)?'':partnerCallButton({...c,id:'cold_'+c.id})}
+   <section class="panel"><h3>Проверка по ИНН</h3>${c.inn?`<p>ИНН ${esc(c.inn)}</p>`:''}
+   ${coldRegistryBadge(c)} <div class="actions">${coldVerificationAction(c)}</div></section>
+   <div class="actions">${coldDialButton(c)}
    ${salesTemplateButton(`showSalesGuide(()=>coldOpen('${esc(c.id)}'))`)}
    ${canAct('cold.result')&&!['promoted','do_not_call'].includes(c.status)&&(!c.assignee||c.assignee===actor.id)?'<button data-cold-result>Записать результат</button>':''}
    ${canAct('cold.edit')&&c.status!=='promoted'?'<button data-cold-edit>Изменить</button>':''}
@@ -281,11 +327,12 @@ async function coldAssign(mode) {
 }
 async function openColdBatch(id) {
  try{
-  const {companies,total,done,released}=await api('/cold/batches/'+encodeURIComponent(id));
-  show(`<h2>Поручение на обзвон</h2><p>Обзвонено ${done} из ${total}${released?' · Передано другим: '+released:''}</p>
+  const {companies,total,done,released,blocked}=await api('/cold/batches/'+encodeURIComponent(id));
+  show(`<h2>Поручение на обзвон</h2><p>Обзвонено ${done} из ${total}${released?' · Передано другим: '+released:''}${blocked?' · Пропущено по проверке: '+blocked:''}</p>
    ${companies.map(c=>`<div class="row"><div><strong>${esc(c.name)}</strong>${coldContactDetails(c)}</div>
-    <div class="actions"><span class="badge">${esc(c.batchState==='released'?'Передано':coldLabels[c.status]||'В работе')}</span>
-    ${c.batchState==='pending'&&c.status!=='do_not_call'?partnerCallButton({...c,id:'cold_'+c.id}):''}
+    <div class="actions"><span class="badge">${esc(c.batchState==='released'?'Передано':c.batchState==='blocked'?'Пропущено по проверке':coldLabels[c.status]||'В работе')}</span>
+    ${coldRegistryBadge(c)}
+    ${c.batchState==='pending'?coldDialButton(c):''}
     <button onclick="coldOpen('${esc(c.id)}')">Карточка</button></div></div>`).join('')}
    <div class="actions">${salesTemplateButton(`showSalesGuide(()=>openColdBatch('${esc(id)}'))`)}
    <button onclick="closeModal()">Закрыть</button></div>`);
