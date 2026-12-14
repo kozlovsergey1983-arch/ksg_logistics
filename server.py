@@ -21,6 +21,7 @@ from crm_access import (ACCESS_SCHEMA, ACTIONS, SECTIONS, action_allowed, employ
                         require_action, require_section, restricted_collections, section_allowed, verify_route_access)
 from crm_leads import LEAD_PATH, LEAD_SCHEMA, register_leads
 from crm_sales_templates import SALES_TEMPLATE_SCHEMA, register_sales_templates, seed_sales_templates
+from crm_partner_links import PARTNER_LINK_SCHEMA, register_partner_links
 from crm_cold_calls import COLD_SCHEMA, register_cold_calls
 from crm_deals import FINAL_STAGES, publish_search_cargo, register_deal_reports, update_deals, visible_deals
 from crm_deal_reminders import DEAL_REMINDER_SCHEMA, idle_deals, start_deal_activity, track_deal_changes
@@ -58,7 +59,7 @@ SCHEMA = [
     'CREATE TABLE IF NOT EXISTS workspace (id INTEGER PRIMARY KEY, revision INTEGER NOT NULL, data TEXT NOT NULL)',
     'CREATE TABLE IF NOT EXISTS audit (id TEXT PRIMARY KEY, created BIGINT NOT NULL, actor TEXT NOT NULL, action TEXT NOT NULL, target TEXT NOT NULL)',
     'CREATE TABLE IF NOT EXISTS attempts (login TEXT PRIMARY KEY, count INTEGER NOT NULL, reset BIGINT NOT NULL)',
-] + DOCUMENT_SCHEMA + ROUTE_SCHEMA + CHAT_SCHEMA + PUSH_SCHEMA + CONTRACT_SCHEMA + DIADOC_SCHEMA + DEAL_REMINDER_SCHEMA + DEADLINE_SCHEMA
+] + DOCUMENT_SCHEMA + PARTNER_LINK_SCHEMA + ROUTE_SCHEMA + CHAT_SCHEMA + PUSH_SCHEMA + CONTRACT_SCHEMA + DIADOC_SCHEMA + DEAL_REMINDER_SCHEMA + DEADLINE_SCHEMA
 
 
 def create_app(config=None):
@@ -257,7 +258,7 @@ def create_app(config=None):
 
     @app.get('/<filename>')
     def assets(filename):
-        if filename not in ('sales-templates.js', 'cold-calls.js', 'forms.js', 'app.js', 'style.css', 'ksg-truck.svg', 'auth.js', 'documents.js', 'routes.js', 'crm.js', 'contracts.js', 'ai-logistics.js', 'ai-logistics.css', 'leads.js'):
+        if filename not in ('partner-links.js', 'sales-templates.js', 'cold-calls.js', 'forms.js', 'app.js', 'style.css', 'ksg-truck.svg', 'auth.js', 'documents.js', 'routes.js', 'crm.js', 'contracts.js', 'ai-logistics.js', 'ai-logistics.css', 'leads.js'):
             abort(404)
         response = send_from_directory(ROOT / 'public', filename)
         # Кэшируем статические файлы на 1 год для ускорения повторных загрузок
@@ -912,6 +913,7 @@ def create_app(config=None):
         return jsonify(**result, revision=revision)
 
     register_cold_calls(app, db, audit, validate_state)
+    register_partner_links(app, db, audit)
     register_sales_templates(app, db, audit)
     register_chat(app, db)
     register_ai_logistics(app, db, audit)

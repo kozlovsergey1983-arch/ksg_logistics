@@ -12,8 +12,9 @@ from werkzeug.exceptions import BadRequest
 
 from crm_access import action_allowed, employee_access, require_action, require_section, section_allowed
 from crm_deal_reminders import track_deal_changes
-from crm_deals import FINAL_STAGES, update_deals
+from crm_deals import update_deals
 from crm_workspace import MOSCOW
+from crm_partner_links import partner_links, public_links
 from excel_import import read_contacts
 
 COLD_SCHEMA = [
@@ -433,15 +434,19 @@ def register_cold_calls(app, db, audit, validate):
             lock(q)
             revision, data = workspace(q)
             partners = {p['id']: p for p in data['partners']}
-            active = {d.get(field) for d in data['deals'] if d['status'] not in FINAL_STAGES
-                      for field in ('partnerId','carrierCompanyId')}
-            active.update(r['partner'] for r in q("SELECT partner FROM contracts WHERE status<>'Аннулирован'").fetchall())
-            active.update(item.get(field) for item in data['items'] for field in ('partnerId','carrierId'))
-            moved, skipped = [], []
+            linked = partner_links(q, data, ids)
+            moved, skipped, details = [], [], []
             for cid in dict.fromkeys(ids):
                 company = partners.get(cid)
-                if not company or cid in active or company.get('archived') or company.get('deletionRequested'):
+                blockers = [record for record in linked[cid] if record['blocks']]
+                reason = ('Карточка недоступна' if not company else
+                          'Карточка в архиве' if company.get('archived') else
+                          'Карточка помечена на удаление' if company.get('deletionRequested') else
+                          'Есть связанные записи' if blockers else '')
+                if reason:
                     skipped.append(cid)
+                    details.append(dict(id=cid, name=company['name'] if company else '', reason=reason,
+                        records=public_links(blockers), restricted=any(not row['visible'] for row in blockers)))
                     continue
                 q("""INSERT INTO cold_companies VALUES (?,?,?,?,?,0)
                      ON CONFLICT(id) DO UPDATE SET data=excluded.data,assignee=excluded.assignee,
@@ -459,7 +464,7 @@ def register_cold_calls(app, db, audit, validate):
                 data['notes'] = [entry for entry in data['notes'] if entry.get('partner') not in selected]
                 store_workspace(q, revision, data, validate)
                 audit(q, g.user['login'], 'Перенос карточек в базу обзвона', str(len(moved)))
-        return jsonify(moved=moved, skipped=skipped)
+        return jsonify(moved=moved, skipped=skipped, details=details)
 
     @app.delete('/api/cold/company/<cid>')
     def cold_remove(cid):
