@@ -48,7 +48,7 @@ function salesLibrary(root, {quick=false,back=null}={}){
  search.oninput=()=>{query=search.value;if(!quick)salesQuery=query;draw()};
  for(const tab of tabs)tab.onclick=()=>{
   group=tab.dataset.salesGroup;query='';search.value='';
-  if(!quick){salesGroup=group;salesQuery=query}
+  if(!quick){salesGroup=group;salesQuery=query;rememberWorkspaceLocation()}
   for(const button of tabs)button.setAttribute('aria-pressed',String(button===tab));
   draw();
  };

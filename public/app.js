@@ -106,6 +106,7 @@ function renderWorkspaceNav(){
 }
 function go(p){if(!canOpenPage(p))return toast('У вас нет доступа к этому разделу');viewingLeads=false;if(p!=='Сделки')dealAssignee='';if(p==='Грузы и перевозчики')cargoCalculation=false;page=p;if(p==='Пользователи')return usersPage();render()}function heading(title,desc,button=''){return `<div class="heading"><div><div class="eyebrow">КСГ / РАБОЧЕЕ МЕСТО</div><h1>${title}</h1><p>${desc}</p></div>${button}</div>`}function addbtn(label,fn){return `<button class="primary" onclick="${fn}">＋ ${label}</button>`}function render(){if(!currentUser)return;
  if(!canOpenPage(page))page=Object.keys(staffSectionsByPage).find(canOpenPage)||'';
+ rememberWorkspaceLocation();
  renderWorkspaceNav();const app=$('#app');
  if(page==='Шаблоны'){salesLibrary(app);return;}
  if(!page){app.innerHTML='<p class="panel">Нет доступных разделов. Обратись к администратору.</p>';return;}
@@ -131,6 +132,7 @@ function go(p){if(!canOpenPage(p))return toast('У вас нет доступа 
    else if(canOpen('calculation')&&logisticsEnabled())cargoCalculation=true;
    else {app.innerHTML='<p class="panel">Нет доступных вкладок.</p>';return;}
   }
+  rememberWorkspaceLocation();
  }if(page==='Обзор'){overview(app);return}if(page==='Грузы и перевозчики'&&viewingLeads){renderLeadQueue(app);return}if(page==='Грузы и перевозчики'&&logisticsEnabled()&&cargoCalculation){
  app.innerHTML=heading('Грузы и перевозчики','Рабочая база и расчёт экономики рейса.')+
   `<div class="panel cargo-calculation-tabs">${cargoTabs(true)}</div><div id="cargoCalculation"></div>`;
