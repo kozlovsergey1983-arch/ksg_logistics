@@ -9,7 +9,7 @@ const staffSectionsByPage={
 };
 function canOpen(...sections){return !staffAccess||sections.some(section=>staffAccess.sections.includes(section))}
 function canAct(action){return !staffAccess||staffAccess.actions.includes(action)&&canOpen(action.split('.')[0])}
-function canOpenPage(name){return name==='Пользователи'?currentUser?.role==='owner':canOpen(...(staffSectionsByPage[name]||[]))}
+function canOpenPage(name){if(name==='Телефония')return ['owner','admin'].includes(currentUser?.role);return name==='Пользователи'?currentUser?.role==='owner':canOpen(...(staffSectionsByPage[name]||[]))}
 async function api(path,method='GET',data){
  const res=await fetch('/api'+path,{method,credentials:'same-origin',headers:{'Content-Type':'application/json','X-CSRF-Token':csrf},body:data===undefined?undefined:JSON.stringify(data)});
  const result=res.status===204?{}:await res.json();
@@ -38,7 +38,7 @@ function restoreWorkspaceLocation(){
  }
  let saved;
  try{saved=JSON.parse(sessionStorage.getItem(workspaceLocationKey()))}catch{}
- if(!saved||(!Object.hasOwn(staffSectionsByPage,saved.page)&&saved.page!=='Пользователи')||!canOpenPage(saved.page)){
+ if(!saved||(!Object.hasOwn(staffSectionsByPage,saved.page)&&!['Пользователи','Телефония'].includes(saved.page))||!canOpenPage(saved.page)){
   page='Обзор';
   return;
  }

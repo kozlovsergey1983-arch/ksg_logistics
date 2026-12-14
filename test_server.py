@@ -302,6 +302,23 @@ class CRMTest(unittest.TestCase):
         self.assertEqual({row['kind'] for row in moved['details'][0]['records']},{'cargo','deal'})
         self.assertEqual(self.app.test_client().get(path).status_code,401)
 
+    def test_telephony_is_admin_only_and_disabled(self):
+        worker, worker_id = self.ready_member()
+        path = '/api/telephony/settings'
+        initial = self.owner.get(path).json
+        self.assertFalse(initial['enabled'])
+        payload = dict(revision=initial['revision'], provider='Пилот', numbers={worker_id:'+7 (900) 000-00-01'})
+        self.assertEqual(worker.get(path).status_code,403)
+        self.assertEqual(self.post(worker,path,payload,'PUT').status_code,403)
+        self.assertEqual(self.post(self.owner,path,dict(payload,enabled=True),'PUT').status_code,409)
+        self.assertEqual(self.post(self.owner,path,payload,'PUT').status_code,200)
+        saved = self.owner.get(path).json
+        self.assertFalse(saved['enabled'])
+        self.assertEqual(saved['provider'],'Пилот')
+        self.assertEqual(next(row['number'] for row in saved['staff'] if row['id']==worker_id),'+79000000001')
+        self.assertEqual(self.post(self.owner,path,payload,'PUT').status_code,409)
+        self.assertEqual(self.post(self.owner,'/api/telephony/call',{},'POST').status_code,404)
+
     def test_quick_task_without_deadline_and_deal_scope(self):
         worker, worker_id = self.ready_member()
         state = self.owner.get('/api/state').json
