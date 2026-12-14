@@ -10,6 +10,7 @@ import click
 from flask import abort, g, jsonify, request, session
 
 from crm_deal_reminders import idle_deals
+from crm_push_hours import delivery_cutoff, seconds_until_delivery
 from crm_workspace import in_call_queue
 
 PUSH_SCHEMA = [
@@ -74,6 +75,11 @@ def register_push(app, db):
         client = AuthorizedSession(credentials)
         endpoint = f'https://fcm.googleapis.com/v1/projects/{project}/messages:send'
         while True:
+            now = int(time.time())
+            pause = seconds_until_delivery(now)
+            if pause:
+                time.sleep(min(pause, 60))
+                continue
             try:
                 if app.config['DATABASE_URL']:
                     with db() as lock:
@@ -90,7 +96,7 @@ def task_events(data, now):
     archived = {partner['id'] for partner in data['partners'] if partner.get('archived')}
     for task in data['calls']:
         reminder = str(task.get('reminder', ''))
-        if (task.get('done') or task.get('deletionRequested') or not task.get('assigneeId')
+        if (task.get('done') or task.get('workStatus') == 'cancelled' or task.get('deletionRequested') or not task.get('assigneeId')
                 or reminder not in ('0', '15', '60', '1440') or not in_call_queue(task, archived)):
             continue
         try:
@@ -98,7 +104,9 @@ def task_events(data, now):
                 f"{task['date']}T{task.get('time') or '00:00'}:00+03:00").timestamp()
         except (ValueError, KeyError):
             continue
-        if instant - int(reminder) * 60 <= now <= instant + 15 * 60:
+        trigger = instant - int(reminder) * 60
+        deferred = delivery_cutoff(now) <= trigger <= now and seconds_until_delivery(int(trigger))
+        if trigger <= now <= instant + 15 * 60 or deferred:
             yield task['assigneeId'], f"task:{task['id']}:{instant}:{reminder}"
 
 
@@ -166,15 +174,21 @@ def dispatch_deal_reminders(db, client, endpoint, now):
 
 
 def dispatch(db, client, endpoint, now):
+    if seconds_until_delivery(now):
+        return
+    cutoff = delivery_cutoff(now)
     dispatch_deal_reminders(db, client, endpoint, now)
     with db() as q:
-        q('DELETE FROM push_devices WHERE session_hash NOT IN (SELECT token FROM sessions WHERE expires>?)',
-          (now,))
+        q("""DELETE FROM push_devices WHERE session_hash NOT IN (SELECT token FROM sessions WHERE expires>?)
+              AND NOT EXISTS (SELECT 1 FROM push_deal_devices dd
+                  WHERE dd.token=push_devices.token AND dd.session_hash=push_devices.session_hash)""", (now,))
         q('DELETE FROM push_deliveries WHERE sent<?', (now - 172800,))
-        devices = q("""SELECT d.*,s.user_id,u.role,a.data AS access FROM push_devices d
-                    JOIN sessions s ON s.token=d.session_hash JOIN users u ON u.id=s.user_id
+        devices = q("""SELECT d.*,u.id AS user_id,u.role,a.data AS access FROM push_devices d
+                    LEFT JOIN sessions s ON s.token=d.session_hash AND s.expires>?
+                    LEFT JOIN push_deal_devices dd ON dd.token=d.token AND dd.session_hash=d.session_hash
+                    JOIN users u ON u.id=COALESCE(s.user_id, dd.user_id)
                     LEFT JOIN staff_access a ON a.user_id=u.id
-                    WHERE s.expires>? AND u.active=1 AND u.must_change=0""", (now,)).fetchall()
+                    WHERE u.active=1 AND u.must_change=0""", (now,)).fetchall()
         if not devices:
             return
         data = json.loads(q('SELECT data FROM workspace WHERE id=1').fetchone()['data'])
@@ -186,7 +200,7 @@ def dispatch(db, client, endpoint, now):
             messages = q("""SELECT m.id FROM chat_messages m
                 WHERE m.created>? AND m.recipient IN ('',?) AND m.sender<>?
                 AND NOT EXISTS (SELECT 1 FROM chat_reads r WHERE r.message_id=m.id AND r.user_id=?)
-                ORDER BY m.created""", (max(device['registered'], (now - 900) * 1000), user, user, user)).fetchall()
+                ORDER BY m.created""", (max(device['registered'], cutoff * 1000 - 1), user, user, user)).fetchall()
             leads = q("""SELECT e.*,l.payload FROM lead_push_events e
                 JOIN website_leads l ON l.id=e.lead_id AND l.version=e.version
                 WHERE e.created>=? AND l.deal_id IS NULL AND
@@ -194,7 +208,7 @@ def dispatch(db, client, endpoint, now):
                   (? IN ('owner','admin') OR EXISTS (
                     SELECT 1 FROM lead_push_preferences WHERE user_id=?))))
                 ORDER BY e.created""",
-                      (max(device['registered'] // 1000, now - 900), user, device['role'], user)).fetchall()
+                      (max(device['registered'] // 1000, cutoff), user, device['role'], user)).fetchall()
         sections = json.loads(device['access'])['sections'] if device['role'] == 'member' and device['access'] else None
         events = []
         if sections is None or 'chat' in sections:
@@ -206,11 +220,13 @@ def dispatch(db, client, endpoint, now):
         for kind, event, lead in events:
             with db() as q:
                 current = q("""SELECT 1 FROM push_devices d
-                    JOIN sessions s ON s.token=d.session_hash JOIN users u ON u.id=s.user_id
-                    WHERE d.token=? AND d.session_hash=? AND s.expires>? AND u.active=1
+                    LEFT JOIN sessions s ON s.token=d.session_hash AND s.expires>?
+                    LEFT JOIN push_deal_devices dd ON dd.token=d.token AND dd.session_hash=d.session_hash
+                    JOIN users u ON u.id=COALESCE(s.user_id, dd.user_id)
+                    WHERE d.token=? AND d.session_hash=? AND u.id=? AND u.active=1
                     AND u.must_change=0
                     AND NOT EXISTS (SELECT 1 FROM push_deliveries WHERE token=d.token AND event=?)""",
-                            (token, device['session_hash'], int(time.time()), event)).fetchone()
+                            (now, token, device['session_hash'], user, event)).fetchone()
             if not current:
                 continue
             if lead:
@@ -227,6 +243,8 @@ def dispatch(db, client, endpoint, now):
                 if response.ok:
                     q('INSERT INTO push_deliveries VALUES (?,?,?) ON CONFLICT DO NOTHING', (token, event, now))
                 elif unregistered(response):
+                    q('DELETE FROM push_deal_devices WHERE token=? AND session_hash=?',
+                      (token, device['session_hash']))
                     q('DELETE FROM push_devices WHERE token=? AND session_hash=?',
                       (token, device['session_hash']))
                     break

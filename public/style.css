@@ -391,3 +391,21 @@ body.ksg-mobile .mobile-brand::before{
 .deal-idle{display:inline-block;background:#fff0cc;color:#784400;margin-block:6px;font-weight:650}
 .deal-idle[hidden]{display:none}
 .overview-idle{background:#fff0cc;color:#784400}
+
+.task-form-wide{grid-column:1/-1}
+.task-form-wide summary{cursor:pointer;margin-block:8px}
+
+.task-parts{border:1px solid #dfe7ea;border-radius:10px;padding:12px;min-width:0}
+.task-parts legend{font-weight:650}
+.task-checklist-row{display:grid;grid-template-columns:auto minmax(0,1fr) auto;align-items:center;gap:8px;margin-bottom:8px}
+.task-checklist-row input[type=checkbox]{width:auto;margin:0}
+.task-checklist-row input[type=text]{min-width:0;margin:0}
+
+.task-deadline-history ol{padding-inline-start:20px}
+.task-deadline-history li{margin-block:10px;overflow-wrap:anywhere}
+.task-deadline-history small{display:block;color:#546472}
+
+.task-control-filter{max-width:320px}
+.task-control-row{gap:12px;flex-wrap:wrap}
+.task-control-row>div:first-child{min-width:0;overflow-wrap:anywhere;flex:1 1 270px}
+.task-control-row p{margin-block:6px}

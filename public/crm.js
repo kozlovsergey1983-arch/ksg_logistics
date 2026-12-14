@@ -17,40 +17,320 @@ function options(rows, selected) {
     ).join('');
 }
 
-async function callForm(id) {
-    const task = db.calls.find(c => c.id === id) || {date: page === 'Календарь' && calendarDate || today()};
+const workTaskStatuses = [['open','Новая'],['working','В работе'],['paused','Приостановлена'],['cancelled','Отменена']];
+const workTaskPriorities = [['normal','Обычный'],['high','Высокий']];
+const taskActive = task => !task.done && task.workStatus !== 'cancelled';
+const taskWorkLabel = task => task.done ? 'Выполнена' :
+    task.reviewStatus === 'pending' ? 'На проверке' :
+    task.reviewStatus === 'rework' ? 'На доработке' :
+    (workTaskStatuses.find(([key]) => key === task.workStatus)?.[1] || 'Новая');
+
+function taskChecklist(task){
+    return task?.checklist ? JSON.parse(task.checklist) : [];
+}
+
+function checklistRow(item = {text:'', done:false}){
+    return `<div class="task-checklist-row">
+        <input type="checkbox" aria-label="Пункт выполнен" ${item.done?'checked':''}>
+        <input type="text" aria-label="Пункт чек-листа" maxlength="250" value="${esc(item.text)}" placeholder="Например, собрать предложения">
+        <button type="button" aria-label="Удалить пункт" data-check-remove>×</button>
+    </div>`;
+}
+
+function bindTaskParts(editor, task){
+    let dirty = false;
+    editor.addEventListener('input', () => { dirty = true; });
+    const list = editor.querySelector('[data-checklist]');
+    const add = editor.querySelector('[data-check-add]');
+    const updateLimit = () => { add.disabled = list.children.length >= 40; };
+    updateLimit();
+    add.onclick = () => {
+        list.insertAdjacentHTML('beforeend', checklistRow());
+        updateLimit();
+        dirty = true;
+        list.lastElementChild.querySelector('input[type=text]').focus();
+    };
+    list.onclick = event => {
+        const remove = event.target.closest('[data-check-remove]');
+        if (!remove) return;
+        remove.closest('.task-checklist-row').remove();
+        dirty = true;
+        updateLimit();
+        add.focus();
+    };
+    for (const button of editor.querySelectorAll('[data-task-open],[data-task-child]')) {
+        button.onclick = () => {
+            if (dirty && !confirm('В карточке есть изменения. Открыть другую задачу без сохранения?')) return;
+            if (button.dataset.taskOpen) callForm(button.dataset.taskOpen);
+            else callForm('', {parentTaskId:task.id});
+        };
+    }
+}
+
+const deadlineText = ([date, time]) => date ? [date, time].filter(Boolean).join(' · ') : 'Без срока';
+
+let taskControlOpen=false;
+let taskControlGroup='requests';
+let taskControlAssignee='';
+
+function renderTaskControl(root){
+    root.innerHTML=heading('Контроль поручений','Ближайшие сроки — сегодня и следующие шесть дней, по Москве.',
+        `<div class="actions"><button type="button" onclick="taskControlOpen=false;render()">К задачам и звонкам</button>
+         <button type="button" onclick="render()">Обновить</button></div>`)+
+        '<section class="panel task-control" aria-label="Контроль поручений"><p role="status">Загрузка…</p></section>';
+    loadTaskControl(root.querySelector('.task-control'));
+}
+
+async function loadTaskControl(panel){
+    try{
+        const data=await api('/calls/control');
+        if(!panel.isConnected)return;
+        const groups=[['requests','Запросы на перенос'],['reviews','На проверке'],['overdue','Просрочено'],['upcoming','Ближайшие сроки']];
+        const assignees=new Map(groups.flatMap(([key])=>data[key].map(item=>['user:'+item.assigneeId,item.assignee])));
+        const draw=()=>{
+            const relevant=key=>data[key].filter(item=>!taskControlAssignee||'user:'+item.assigneeId===taskControlAssignee);
+            if(taskControlAssignee&&!assignees.has(taskControlAssignee))taskControlAssignee='';
+            const items=relevant(taskControlGroup);
+            panel.innerHTML=`<label class="task-control-filter">Исполнитель<select data-control-assignee>
+                ${options([['','Все исполнители'],...assignees],taskControlAssignee)}</select></label>
+              <div class="chips" aria-label="Состояние поручений">${groups.map(([key,label])=>
+                `<button type="button" data-control-group="${key}" aria-pressed="${key===taskControlGroup}">
+                  ${label} · ${relevant(key).length}</button>`).join('')}</div>
+              ${items.map(item=>`<article class="row task-control-row" data-control-task="${esc(item.id)}">
+                <div><strong>${esc(item.name)}</strong><small>${esc(item.assignee)} · ${esc(deadlineText(item.deadline))}</small>
+                ${item.request?`<p>Предложен срок: <strong>${esc(deadlineText(item.request.proposed))}</strong></p>
+                   <p>${esc(item.request.reason)}</p><small>Запросил: ${esc(item.request.requestedBy)}</small>`:''}
+                ${item.result?`<p>Результат: ${esc(item.result)}</p>`:''}</div>
+                <div class="actions">
+                  <button type="button" data-control-open>Открыть задачу</button>
+                  ${item.request?'<button type="button" class="primary" data-control-decide="approved">Согласовать</button><button type="button" data-control-decide="rejected">Отклонить</button>':''}
+                </div></article>`).join('')||'<p class="empty">В этой группе нет задач</p>'}`;
+            const select=panel.querySelector('[data-control-assignee]');
+            select.onchange=()=>{
+                taskControlAssignee=select.value;
+                draw();
+                panel.querySelector('[data-control-assignee]').focus();
+            };
+            for(const button of panel.querySelectorAll('[data-control-group]')){
+                button.onclick=()=>{
+                    taskControlGroup=button.dataset.controlGroup;
+                    draw();
+                    panel.querySelector('[data-control-group][aria-pressed=true]').focus();
+                };
+            }
+            const byId=new Map(items.map(item=>[item.id,item]));
+            for(const button of panel.querySelectorAll('[data-control-open],[data-control-decide]')){
+                button.onclick=async()=>{
+                    if(busy)return;
+                    const item=byId.get(button.closest('[data-control-task]').dataset.controlTask);
+                    const actions=button.closest('.actions').querySelectorAll('button');
+                    actions.forEach(action=>action.disabled=true);
+                    try{
+                        await loadState();
+                        if(!panel.isConnected)return;
+                        const task=db.calls.find(record=>record.id===item.id);
+                        if(!task){toast('Задача больше недоступна');render();return;}
+                        if(button.hasAttribute('data-control-open'))await callForm(task.id);
+                        else {
+                            await put('calls',{...task,deadlineDecision:button.dataset.controlDecide,deadlineRequestId:item.request.id});
+                            if(panel.isConnected)await loadTaskControl(panel);
+                        }
+                    }catch(error){toast(error.message);}
+                    finally{actions.forEach(action=>action.disabled=false);}
+                };
+            }
+        };
+        draw();
+    }catch(error){if(panel.isConnected)panel.textContent=error.message;}
+}
+
+function bindDeadlineFields(editor, task){
+    if (!task.id) return;
+    const history=editor.querySelector('[data-deadline-history]');
+    const reason=editor.elements.deadlineReason;
+    let dirty=false;
+    editor.addEventListener('input',()=>{dirty=true;});
+    api('/calls/'+encodeURIComponent(task.id)+'/deadlines').then(report=>{
+        if(!editor.isConnected)return;
+        const changes=report.events;
+        const pending=changes.find(event=>event.status==='pending');
+        const status={pending:'Ожидает согласования',approved:'Согласован',rejected:'Отклонён',applied:'Применён'};
+        history.innerHTML=`${task.deadlineApproval?'<p>Перенос исполнителем требует согласования.</p>':''}<p>Первоначальный срок: <strong>${esc(deadlineText(report.initial))}</strong>
+            · Переносов: ${changes.filter(item=>item.status==='applied'||item.status==='approved').length}</p>
+            ${changes.length?`<ol>${[...changes].reverse().map(item=>`<li>
+            <strong>${esc(deadlineText(item.previous))} → ${esc(deadlineText(item.proposed))}</strong>
+            <small>${esc(item.requestedBy)} · ${esc(new Date(item.created).toLocaleString('ru-RU',{timeZone:'Europe/Moscow'}))}
+            · ${status[item.status]}${item.decidedBy?' · '+esc(item.decidedBy):''}</small>
+            <div>${esc(item.reason)}</div></li>`).join('')}</ol>`:'<p>Переносов пока нет.</p>'}
+            ${pending&&report.canManage?`<div class="actions">
+                <button type="button" class="primary" data-deadline-decision="approved">Согласовать срок</button>
+                <button type="button" data-deadline-decision="rejected">Отклонить перенос</button></div>`:''}`;
+        if(pending){
+            editor.elements.date.readOnly=true;
+            editor.elements.time.readOnly=true;
+            history.closest('details').open=true;
+        }
+        for(const button of history.querySelectorAll('[data-deadline-decision]')){
+            button.onclick=()=>{
+                const current=db.calls.find(item=>item.id===task.id);
+                if(dirty&&!confirm('Принять решение без сохранения правок карточки?'))return;
+                if(current)put('calls',{...current,deadlineDecision:button.dataset.deadlineDecision,deadlineRequestId:pending.id});
+            };
+        }
+        const update=()=>{
+            const changed=editor.elements.date.value!==(task.date||'')||editor.elements.time.value!==(task.time||'');
+            reason.required=Boolean(!pending&&changed&&(task.date||changes.length));
+            reason.closest('label').hidden=!reason.required;
+        };
+        editor.elements.date.addEventListener('change',()=>{
+            if(!editor.elements.date.value)editor.elements.time.value='';
+            update();
+        });
+        editor.elements.time.addEventListener('change',update);
+        update();
+    }).catch(error=>{if(editor.isConnected)history.textContent=error.message;});
+}
+
+function bindTaskReview(editor, task){
+    const submit=editor.querySelector('[data-review-submit]');
+    if(submit)editor.querySelector(':scope > .actions').append(submit);
+    let dirty=false;
+    editor.addEventListener('input',()=>{dirty=true;});
+    for(const button of editor.querySelectorAll('[data-task-review]')){
+        button.onclick=()=>{
+            if(dirty&&!confirm('Принять решение без сохранения правок карточки?'))return;
+            const current=db.calls.find(item=>item.id===task.id);
+            if(!current)return;
+            const action=button.dataset.taskReview;
+            const response=action==='return'?prompt('Что нужно доработать?'):'';
+            if(action==='return'&&(!response||!response.trim()))return;
+            put('calls',{...current,reviewAction:action,reviewResponse:response});
+        };
+    }
+}
+
+async function callForm(id, {kind = '', dealId = '', quick = false, parentTaskId = ''} = {}) {
+    const parent = db.calls.find(c => c.id === parentTaskId);
+    if (parentTaskId && !parent) return toast('Основная задача недоступна');
+    const parentDeal = db.deals.find(deal => deal.id === parent?.dealId);
+    const task = db.calls.find(c => c.id === id) || {
+        date: page === 'Календарь' ? calendarDate || today() : '',
+        taskType: kind || 'Прочее',
+        dealId: dealId || parentDeal?.id || '', partner: parent?.partner,
+        parentTaskId, assigneeId: currentUser.id
+    };
     const actor = currentUser;
     let assignment = '';
+    let people = [];
     if (actor.role !== 'member') {
         try {
             const result = await api('/task-assignees');
             if (actor !== currentUser) return;
-            const users = result.users.map(u => [u.id, u.name]);
-            if (task.assigneeId && !users.some(([uid]) => uid === task.assigneeId)) {
-                users.push([task.assigneeId, 'Неактивный сотрудник']);
+            people = result.users.map(u => [u.id, u.name]);
+            const choices = [...people];
+            if (task.assigneeId && !choices.some(([uid]) => uid === task.assigneeId)) {
+                choices.push([task.assigneeId, 'Неактивный сотрудник']);
             }
-            assignment = `<label>Исполнитель<select name="assigneeId">${options([['', 'Не назначен'], ...users], task.assigneeId)}</select></label>`;
+            assignment = `<label>Исполнитель<select name="assigneeId">${options([['', 'Не назначен'], ...choices], task.assigneeId)}</select></label>`;
         } catch (error) {
             return toast(error.message);
         }
     }
     const partners = db.partners.filter(p => (!p.archived && !p.deletionRequested) || p.id === task.partner);
-    form(id ? 'Изменить задачу' : 'Новая задача',
-        select('taskType', 'Тип', taskTypes, id ? taskType(task) : 'Прочее') +
-        field('name', 'Что нужно сделать?', task.name, 'text', true) + field('phone', 'Телефон', task.phone, 'tel') +
-        field('date', 'Дата', task.date, 'date', true) + field('time', 'Время (Москва)', task.time || '10:00', 'time', true) +
+    const availableDeals = db.deals.map(d => [d.id, d.name]);
+    const linked = task.dealId && !availableDeals.some(([key]) => key === task.dealId);
+    if (linked) availableDeals.push([task.dealId, 'Связанная сделка']);
+    const creator = task.createdBy === actor.id ? actor.name : people.find(([key]) => key === task.createdBy)?.[1] || task.createdByName;
+    const canReview=actor.role!=='member'||task.createdBy===actor.id;
+    const pending=task.reviewStatus==='pending';
+    const main = field('name', 'Что нужно сделать?', task.name, 'text', true) + assignment +
+        field('date', 'Срок / дата звонка', task.date, 'date') +
+        field('time', 'Время (Москва)', task.time || (!id && task.date ? '10:00' : ''), 'time') +
+        (kind === 'Звонок' ? field('phone', 'Телефон', task.phone, 'tel') : '');
+    const advanced = select('taskType', 'Тип', taskTypes, taskType(task)) +
+        (kind === 'Звонок' ? '' : field('phone', 'Телефон', task.phone, 'tel')) +
         field('topic', 'Тема / следующий шаг', task.topic) +
-        `<label>Контрагент<select name="partner">${options([['', 'Без привязки'], ...partners.map(p => [p.id, p.name])], task.partner)}</select></label>
-        ${assignment}<label>Повтор<select name="repeat">${options(repeatOptions, task.repeat)}</select></label>
-        <label>Напоминание<select name="reminder">${options(reminderOptions, task.reminder)}</select></label>`,
-        `saveCall(this,'${id || ''}')`);
+        `<label>Приоритет<select name="priority">${options(workTaskPriorities, task.priority || 'normal')}</select></label>
+         ${task.done ? '<p>Задача выполнена</p>' : `<label>Статус<select name="workStatus">${options(workTaskStatuses, task.workStatus || 'open')}</select></label>`}
+         ${creator ? `<p>Постановщик: ${esc(creator)}</p>` : ''}
+         ${!id || actor.role!=='member' || task.createdBy===actor.id?
+            `<label class="row task-form-wide"><input type="checkbox" name="deadlineApproval" ${task.deadlineApproval?'checked':''}>
+              Согласовывать перенос срока</label>`:''}
+         ${!id || canReview?`<label class="row task-form-wide"><input type="checkbox" name="reviewRequired"
+            ${task.reviewRequired?'checked':''} ${pending?'disabled':''}>Принимать результат задачи</label>`:''}
+         <label>Контрагент<select name="partner">${options([['', 'Без привязки'], ...partners.map(p => [p.id, p.name])], task.partner)}</select></label>
+         <label>Сделка<select name="dealId">${options([['', 'Без привязки'], ...availableDeals], task.dealId)}</select></label>
+         <label>Повтор<select name="repeat">${options(repeatOptions, task.repeat)}</select></label>
+         <label>Напоминание<select name="reminder">${options(reminderOptions, task.reminder)}</select></label>
+         <label class="task-form-wide">Описание<textarea name="description">${esc(task.description)}</textarea></label>
+         <label class="task-form-wide">Итог задачи или звонка<textarea name="result" ${pending?'readonly':''}>${esc(task.result)}</textarea></label>`;
+    const mainTask = db.calls.find(c => c.id === task.parentTaskId);
+    const children = id ? db.calls.filter(c => c.parentTaskId === id) : [];
+    const checklist = taskChecklist(task);
+    const parts = `<fieldset class="task-form-wide task-parts"><legend>Чек-лист</legend>
+        <div data-checklist>${checklist.map(checklistRow).join('')}</div>
+        <button type="button" data-check-add>Добавить пункт</button>
+    </fieldset>
+    ${task.parentTaskId ? `<div class="task-form-wide">Основная задача:
+        ${mainTask ? `<button type="button" data-task-open="${esc(mainTask.id)}">${esc(mainTask.name)}</button>` : 'недоступна'} </div>` : ''}
+    ${id && !task.parentTaskId ? `<fieldset class="task-form-wide task-parts"><legend>Подзадачи</legend>
+        ${children.map(child => `<div class="row"><button type="button" data-task-open="${esc(child.id)}">${esc(child.name)}</button>
+          <small>${esc(taskWorkLabel(child))}${child.date ? ' · ' + esc(child.date) : ''}</small></div>`).join('')}
+        <button type="button" data-task-child>Добавить подзадачу</button>
+    </fieldset>` : ''}`;
+    const deadlines=id?`<label class="task-form-wide" hidden>Причина переноса
+        <textarea name="deadlineReason" maxlength="500"></textarea></label>
+        <details class="task-form-wide"><summary>История сроков</summary>
+          <div class="task-deadline-history" data-deadline-history>Загрузка…</div>
+        </details>`:'';
+    const reviewActions=id&&task.reviewRequired?`<fieldset class="task-form-wide task-parts"><legend>Приёмка результата</legend>
+        <p>${esc(taskWorkLabel(task))}</p>
+        ${task.reviewComment?`<p>${esc(task.reviewBy)} · ${esc(task.reviewComment)}</p>`:''}
+        ${pending&&canReview?`<div class="actions">
+          <button type="button" class="primary" data-task-review="accept">Принять результат</button>
+          <button type="button" data-task-review="return">Вернуть на доработку</button>
+        </div>`:''}
+        ${!pending&&taskActive(task)&&task.assigneeId===actor.id?
+           '<button type="submit" data-review-submit="submit">Отправить на проверку</button>':''}
+    </fieldset>`:'';
+    form(id ? 'Изменить задачу' : parentTaskId ? 'Новая подзадача' : kind === 'Звонок' ? 'Запланировать звонок' : 'Новая задача',
+        main + (quick ? `<details class="task-form-wide"><summary>Дополнительные поля</summary><div class="formgrid">${advanced}</div></details>` : advanced) + (quick ? `<details class="task-form-wide"><summary>Чек-лист</summary>${parts}</details>` : parts) + deadlines + reviewActions,
+        `saveCall(this,'${id || ''}','${parentTaskId}',event.submitter?.dataset.reviewSubmit || '')`);
+    const editor=$('#modal form');
+    bindTaskParts(editor, task);
+    bindDeadlineFields(editor, task);
+    bindTaskReview(editor, task);
 }
 
-function saveCall(form, id) {
+function saveCall(form, id, parentTaskId = '', reviewAction = '') {
     const value = values(form);
-    if (!value.name.trim() || !value.date || !value.time) return toast('Укажи название, дату и время');
     const previous = db.calls.find(c => c.id === id);
+    if (!value.date && (value.time || value.repeat || value.reminder)) {
+        const input = form.elements.date;
+        showFieldError(input, 'Укажи дату для времени, повтора или напоминания');
+        input.focus();
+        return;
+    }
+    if (value.date && !value.time && value.date!==previous?.date) value.time = '10:00';
+    if (form.elements.deadlineApproval) value.deadlineApproval=form.elements.deadlineApproval.checked;
+    if(form.elements.reviewRequired&&!form.elements.reviewRequired.disabled)value.reviewRequired=form.elements.reviewRequired.checked;
+    if(reviewAction&&!value.result?.trim()){
+        showFieldError(form.elements.result,'Укажи результат выполнения');
+        form.elements.result.focus();
+        return;
+    }
+    if(previous?.date&&(value.date!==previous.date||value.time!==(previous.time||''))&&!value.deadlineReason.trim()){
+        const input=form.elements.deadlineReason;
+        input.closest('label').hidden=false;
+        showFieldError(input,'Укажи причину переноса срока');
+        input.focus();
+        return;
+    }
+    const items = [...form.querySelectorAll('.task-checklist-row')].map(row => ({
+        text: row.querySelector('input[type=text]').value.trim(), done: row.querySelector('input[type=checkbox]').checked
+    })).filter(item => item.text);
     put('calls', {...previous, ...value, id: id || uid(), done: previous?.done || false,
+        checklist: JSON.stringify(items), reviewAction, parentTaskId: previous?.parentTaskId || parentTaskId,
         assigneeId: currentUser.role === 'member' ? currentUser.id : value.assigneeId});
 }
 
@@ -142,9 +422,9 @@ function calendarShell() {
     const agenda = (tasksByDay.get(base) || []).map(c => `<article class="calendar-agenda-item ${calendarEventClass(c)}">
         <div class="calendar-agenda-title"><time>${esc(c.time || '')}</time><strong>${esc(c.name)}</strong></div>
         ${c.topic ? `<p>${esc(c.topic)}</p>` : ''}
-        ${c.done ? '<span class="badge">Выполнена</span>' : taskInstant(c) < Date.now() ? '<span class="badge amber">Просрочена</span>' : ''}
+        ${c.done || c.workStatus === 'cancelled' || c.reviewStatus === 'pending' || c.reviewStatus === 'rework' ? `<span class="badge">${taskWorkLabel(c)}</span>` : taskInstant(c) < Date.now() ? '<span class="badge amber">Просрочена</span>' : ''}
         <div class="calendar-agenda-actions"><button onclick="callForm('${c.id}')">Изменить</button>
-        <button onclick="finishCall('${c.id}')">${c.done ? 'Вернуть' : 'Готово'}</button>
+        ${c.workStatus === 'cancelled' || (c.reviewRequired&&!c.done) ? '' : `<button onclick="finishCall('${c.id}')">${c.done ? 'Вернуть' : 'Готово'}</button>`}
         ${c.partner && db.partners.some(p => p.id === c.partner) ? `<button onclick="partnerForm('${c.partner}')">${esc(db.partners.find(p => p.id === c.partner).name)}</button>` : ''}</div>
         </article>`).join('');
     return `<div class="calendar-workspace">
@@ -173,7 +453,7 @@ function calendarShell() {
 const notifiedTasks = new Set();
 function taskReminders() {
     for (const task of db.calls) {
-        if (!callInQueue(task) || task.done || task.deletionRequested || task.assigneeId !== currentUser.id || !task.reminder) continue;
+        if (!callInQueue(task) || !taskActive(task) || task.deletionRequested || task.assigneeId !== currentUser.id || !task.reminder) continue;
         const key = [currentUser.id, task.id, task.date, task.time, task.reminder].join(':');
         const instant = taskInstant(task);
         if (Date.now() >= instant - Number(task.reminder) * 60000 && Date.now() <= instant + 15 * 60000 && !notifiedTasks.has(key)) {

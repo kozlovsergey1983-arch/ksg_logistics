@@ -65,6 +65,174 @@ class CRMTest(unittest.TestCase):
         restarted=create_app(self.config).test_client()
         self.login(restarted,'admin','owner-changed-test-password')
         self.assertEqual(restarted.get('/api/state').json['revision'],1)
+    def test_quick_task_without_deadline_and_deal_scope(self):
+        worker, worker_id = self.ready_member()
+        state = self.owner.get('/api/state').json
+        state['data']['deals'].extend([
+            dict(id='task-own-deal', name='Рейс исполнителя', status='Новая', assigneeId=worker_id),
+            dict(id='task-other-deal', name='Чужой рейс', status='Новая', assigneeId=''),
+        ])
+        self.assertEqual(self.write(self.owner, state).status_code, 200)
+        state = worker.get('/api/state').json
+        task = dict(id='quick-task', name='Уточнить ставку', taskType='Прочее',
+                    workStatus='working', priority='high', dealId='task-other-deal')
+        state['data']['calls'].append(task)
+        self.assertEqual(self.write(worker, state).status_code, 403)
+        task['dealId'] = 'task-own-deal'
+        saved = self.write(worker, state)
+        self.assertEqual(saved.status_code, 200, saved.json)
+        saved_state = saved.json
+        persisted = next(t for t in saved_state['data']['calls'] if t['id'] == 'quick-task')
+        self.assertEqual(persisted['createdBy'], worker_id)
+        self.assertEqual(persisted['workStatus'], 'working')
+        persisted['createdBy'] = 'somebody-else'
+        self.assertEqual(self.write(worker, saved_state).status_code, 403)
+
+    def test_task_checklist_and_subtask_access(self):
+        import json
+        worker, worker_id = self.ready_member()
+        state = self.owner.get('/api/state').json
+        state['data']['calls'].append(dict(id='parent-task', name='Подобрать три машины',
+            taskType='Прочее', checklist=json.dumps([dict(text=' Собрать ставки ', done=True)])))
+        saved = self.write(self.owner, state)
+        self.assertEqual(saved.status_code, 200, saved.json)
+        state = saved.json
+        parent = next(t for t in state['data']['calls'] if t['id'] == 'parent-task')
+        self.assertEqual(json.loads(parent['checklist']), [dict(text='Собрать ставки', done=True)])
+        state['data']['calls'].append(dict(id='subtask', name='Проверить перевозчика',
+            parentTaskId='parent-task', assigneeId=worker_id, date='2026-12-16', time='12:00'))
+        self.assertEqual(self.write(self.owner, state).status_code, 200)
+        own = worker.get('/api/state').json
+        self.assertEqual([t['id'] for t in own['data']['calls']], ['subtask'])
+        own['data']['calls'].append(dict(id='forged-subtask', name='Чужая задача',
+            parentTaskId='parent-task', assigneeId=worker_id))
+        self.assertEqual(self.write(worker, own).status_code, 403)
+        own['data']['calls'].pop()
+        own['data']['calls'][0]['checklist'] = '[{"text":"Договор","done":"да"}]'
+        self.assertEqual(self.write(worker, own).status_code, 400)
+
+    def test_deadline_history_and_approval_preserve_the_active_deadline(self):
+        worker, worker_id = self.ready_member()
+        state = self.owner.get('/api/state').json
+        state['data']['calls'].append(dict(id='deadline-task', name='Проверить перевозчика',
+            assigneeId=worker_id, date='2026-12-16', time='12:00', deadlineApproval=True))
+        self.assertEqual(self.write(self.owner, state).status_code, 200)
+        path = '/api/calls/deadline-task/deadlines'
+        worker_state = worker.get('/api/state').json
+        task = next(item for item in worker_state['data']['calls'] if item['id'] == 'deadline-task')
+        task['date'] = '2026-12-17'
+        self.assertEqual(self.write(worker, worker_state).status_code, 400)
+        task['deadlineReason'] = 'Перевозчик готовит документы'
+        pending_state = self.write(worker, worker_state)
+        self.assertEqual(pending_state.status_code, 200, pending_state.json)
+        report = worker.get(path).json
+        self.assertEqual(report['initial'], ['2026-12-16', '12:00'])
+        request_id = report['events'][0]['id']
+        self.assertEqual(report['events'][0]['status'], 'pending')
+        worker_state = pending_state.json
+        task = next(item for item in worker_state['data']['calls'] if item['id'] == 'deadline-task')
+        self.assertEqual(task['date'], '2026-12-16')
+        task.update(deadlineDecision='approved', deadlineRequestId=request_id)
+        self.assertEqual(self.write(worker, worker_state).status_code, 403)
+
+        owner_state = self.owner.get('/api/state').json
+        task = next(item for item in owner_state['data']['calls'] if item['id'] == 'deadline-task')
+        task.update(deadlineDecision='rejected', deadlineRequestId='stale-request')
+        self.assertEqual(self.write(self.owner, owner_state).status_code, 409)
+        task['deadlineRequestId'] = request_id
+        self.assertEqual(self.write(self.owner, owner_state).status_code, 200)
+        self.assertEqual(worker.get(path).json['events'][0]['status'], 'rejected')
+
+        worker_state = worker.get('/api/state').json
+        task = next(item for item in worker_state['data']['calls'] if item['id'] == 'deadline-task')
+        task.update(date='2026-12-18', deadlineReason='Подтвердили новый срок')
+        self.assertEqual(self.write(worker, worker_state).status_code, 200)
+        request_id = worker.get(path).json['events'][-1]['id']
+        owner_state = self.owner.get('/api/state').json
+        task = next(item for item in owner_state['data']['calls'] if item['id'] == 'deadline-task')
+        task.update(deadlineDecision='approved', deadlineRequestId=request_id)
+        result = self.write(self.owner, owner_state)
+        self.assertEqual(result.status_code, 200, result.json)
+        task = next(item for item in result.json['data']['calls'] if item['id'] == 'deadline-task')
+        self.assertEqual(task['date'], '2026-12-18')
+        self.assertNotIn('deadlineReason', task)
+        self.assertEqual([event['status'] for event in worker.get(path).json['events']], ['rejected', 'approved'])
+
+    def test_task_control_groups_and_administrator_access(self):
+        from datetime import datetime, timedelta
+        from crm_workspace import MOSCOW
+
+        worker, worker_id = self.ready_member()
+        today = datetime.now(MOSCOW).date()
+        previous = (today - timedelta(days=1)).isoformat()
+        upcoming = (today + timedelta(days=1)).isoformat()
+        far = (today + timedelta(days=12)).isoformat()
+        initial = self.owner.get('/api/state').json
+        initial['data']['calls'] = [
+            dict(id='control-late', name='Проверить перевозчика', date=previous, time='12:00',
+                 deadlineApproval=True, assigneeId=worker_id),
+            dict(id='control-soon', name='Проверить оплату', date=upcoming, time='12:00'),
+            dict(id='control-far', name='Следующая перевозка', date=far, time='12:00'),
+            dict(id='control-complete', name='Готово', date=previous, time='12:00', done=True),
+            dict(id='control-cancelled', name='Отмена', date=previous, time='12:00', workStatus='cancelled'),
+        ]
+        self.assertEqual(self.write(self.owner, initial).status_code, 200)
+        worker_state = worker.get('/api/state').json
+        worker_state['data']['calls'][0].update(date=upcoming, deadlineReason='Срок уточняется')
+        self.assertEqual(self.write(worker, worker_state).status_code, 200)
+        path = '/api/calls/control'
+        self.assertEqual(worker.get(path).status_code, 403)
+        groups = self.owner.get(path).json
+        self.assertEqual([item['id'] for item in groups['overdue']], ['control-late'])
+        self.assertEqual([item['id'] for item in groups['upcoming']], ['control-soon'])
+        self.assertEqual([item['id'] for item in groups['requests']], ['control-late'])
+        request = groups['requests'][0]['request']
+        self.assertEqual(request['proposed'], [upcoming, '12:00'])
+        self.assertEqual(request['reason'], 'Срок уточняется')
+        current = self.owner.get('/api/state').json
+        current['data']['calls'][0].update(deadlineDecision='approved', deadlineRequestId=request['id'])
+        self.assertEqual(self.write(self.owner, current).status_code, 200)
+        updated = self.owner.get(path).json
+        self.assertFalse(updated['requests'])
+        self.assertFalse(updated['overdue'])
+        self.assertEqual({item['id'] for item in updated['upcoming']}, {'control-soon', 'control-late'})
+
+    def test_task_result_required_review_and_return(self):
+        worker, worker_id = self.ready_member()
+        state = self.owner.get('/api/state').json
+        state['data']['calls'].append(dict(id='review-task', name='Проверить перевозчика',
+                                          assigneeId=worker_id, reviewRequired=True))
+        self.assertEqual(self.write(self.owner, state).status_code, 200)
+        worker_state = worker.get('/api/state').json
+        task = worker_state['data']['calls'][0]
+        task['done'] = True
+        self.assertEqual(self.write(worker, worker_state).status_code, 403)
+        task.update(done=False, reviewAction='submit', result='  ')
+        self.assertEqual(self.write(worker, worker_state).status_code, 400)
+        task['result'] = 'Документы проверены'
+        self.assertEqual(self.write(worker, worker_state).status_code, 200)
+        group = self.owner.get('/api/calls/control').json['reviews']
+        self.assertEqual([(item['id'], item['result']) for item in group],
+                         [('review-task', 'Документы проверены')])
+        worker_state = worker.get('/api/state').json
+        worker_state['data']['calls'][0]['reviewAction'] = 'accept'
+        self.assertEqual(self.write(worker, worker_state).status_code, 403)
+        owner_state = self.owner.get('/api/state').json
+        task = next(item for item in owner_state['data']['calls'] if item['id'] == 'review-task')
+        task.update(reviewAction='return', reviewResponse='Проверить срок страхования')
+        self.assertEqual(self.write(self.owner, owner_state).status_code, 200)
+        worker_state = worker.get('/api/state').json
+        task = worker_state['data']['calls'][0]
+        self.assertEqual(task['reviewComment'], 'Проверить срок страхования')
+        task.update(reviewAction='submit', result='Страховка действительна')
+        self.assertEqual(self.write(worker, worker_state).status_code, 200)
+        owner_state = self.owner.get('/api/state').json
+        task = next(item for item in owner_state['data']['calls'] if item['id'] == 'review-task')
+        task['reviewAction'] = 'accept'
+        self.assertEqual(self.write(self.owner, owner_state).status_code, 200)
+        self.assertTrue(worker.get('/api/state').json['data']['calls'][0]['done'])
+        self.assertFalse(self.owner.get('/api/calls/control').json['reviews'])
+
     def test_deal_report_and_visibility(self):
         import io
         from openpyxl import load_workbook

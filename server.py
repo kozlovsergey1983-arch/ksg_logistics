@@ -12,19 +12,21 @@ import uuid
 import urllib.request
 import urllib.error
 from contextlib import contextmanager
+from datetime import datetime, timedelta
 from pathlib import Path
 
 from ai_logistics import AI_SCHEMA, register_ai_logistics
 from crm_diadoc import DIADOC_SCHEMA, environment_settings, register_diadoc
 from crm_access import (ACCESS_SCHEMA, ACTIONS, SECTIONS, action_allowed, employee_access,
-                        require_action, restricted_collections, section_allowed, verify_route_access)
+                        require_action, require_section, restricted_collections, section_allowed, verify_route_access)
 from crm_leads import LEAD_PATH, LEAD_SCHEMA, register_leads
 from crm_deals import FINAL_STAGES, publish_search_cargo, register_deal_reports, update_deals, visible_deals
 from crm_deal_reminders import DEAL_REMINDER_SCHEMA, idle_deals, start_deal_activity, track_deal_changes
 from crm_contracts import CONTRACT_SCHEMA, register_contracts
 from crm_chat import CHAT_SCHEMA, register_chat
 from crm_push import PUSH_SCHEMA, register_push
-from crm_workspace import in_call_queue, normalize_partners, partner_transitions, repeat_task, task_transitions, validate_partner
+from crm_task_deadlines import DEADLINE_SCHEMA, can_manage_deadline, deadline_history, pending_deadlines
+from crm_workspace import MOSCOW, in_call_queue, normalize_partners, partner_transitions, repeat_task, task_transitions, validate_partner
 from excel_import import read_contacts, merge_contacts
 
 from documents import DOCUMENT_SCHEMA, register_documents
@@ -54,7 +56,7 @@ SCHEMA = [
     'CREATE TABLE IF NOT EXISTS workspace (id INTEGER PRIMARY KEY, revision INTEGER NOT NULL, data TEXT NOT NULL)',
     'CREATE TABLE IF NOT EXISTS audit (id TEXT PRIMARY KEY, created BIGINT NOT NULL, actor TEXT NOT NULL, action TEXT NOT NULL, target TEXT NOT NULL)',
     'CREATE TABLE IF NOT EXISTS attempts (login TEXT PRIMARY KEY, count INTEGER NOT NULL, reset BIGINT NOT NULL)',
-] + DOCUMENT_SCHEMA + ROUTE_SCHEMA + CHAT_SCHEMA + PUSH_SCHEMA + CONTRACT_SCHEMA + DIADOC_SCHEMA + DEAL_REMINDER_SCHEMA
+] + DOCUMENT_SCHEMA + ROUTE_SCHEMA + CHAT_SCHEMA + PUSH_SCHEMA + CONTRACT_SCHEMA + DIADOC_SCHEMA + DEAL_REMINDER_SCHEMA + DEADLINE_SCHEMA
 
 
 def create_app(config=None):
@@ -88,8 +90,9 @@ def create_app(config=None):
         pool = ConnectionPool(
             app.config['DATABASE_URL'],
             kwargs={'row_factory': dict_row, 'connect_timeout': 10},
-            min_size=1,
+            min_size=0,
             max_size=4,
+            max_idle=120,
             timeout=10,
             open=True,
         )
@@ -236,6 +239,10 @@ def create_app(config=None):
 
     @app.get('/healthz')
     def health():
+        return jsonify(status='ok')
+
+    @app.get('/readyz')
+    def readiness():
         with db() as q:
             q('SELECT 1')
         return jsonify(status='ok')
@@ -406,6 +413,56 @@ def create_app(config=None):
             data[name] = []
         return jsonify(revision=row['revision'], data=data)
 
+    @app.get('/api/calls/<task_id>/deadlines')
+    def task_deadlines(task_id):
+        require_section('tasks', 'calendar')
+        with db() as q:
+            workspace = json.loads(q('SELECT data FROM workspace WHERE id=1').fetchone()['data'])
+            task = next((row for row in workspace['calls'] if row['id'] == task_id), None)
+            if task is None or (g.user['role'] == 'member' and task.get('assigneeId') != g.user['id']):
+                abort(404, 'Задача недоступна')
+            return jsonify(**deadline_history(q, task), canManage=can_manage_deadline(task, g.user))
+
+    @app.get('/api/calls/control')
+    def task_control():
+        require_section('tasks')
+        admin()
+        with db() as q:
+            workspace = json.loads(q('SELECT data FROM workspace WHERE id=1').fetchone()['data'])
+            names = {row['id']: row['name'] for row in q('SELECT id,name FROM users').fetchall()}
+            pending = pending_deadlines(q)
+        archived = {partner['id'] for partner in workspace['partners'] if partner.get('archived')}
+        now = datetime.now(MOSCOW)
+        week_end = now.date() + timedelta(days=6)
+        requests, overdue, upcoming, reviews = [], [], [], []
+        for task in workspace['calls']:
+            if (task.get('done') or task.get('workStatus') == 'cancelled'
+                    or task.get('deletionRequested') or not in_call_queue(task, archived)):
+                continue
+            date, time_value = task.get('date') or '', task.get('time') or ''
+            owner_id = task.get('assigneeId') or ''
+            item = dict(id=task['id'], name=task['name'], assigneeId=owner_id,
+                        assignee=names.get(owner_id, 'Сотрудник недоступен') if owner_id else 'Без исполнителя',
+                        deadline=[date, time_value])
+            if task.get('reviewStatus') == 'pending':
+                reviews.append(dict(item, result=task.get('result') or ''))
+            if task['id'] in pending:
+                requests.append(dict(item, request=pending[task['id']]))
+            if not date:
+                continue
+            try:
+                instant = datetime.fromisoformat(f"{date}T{time_value or '00:00'}:00").replace(tzinfo=MOSCOW)
+            except ValueError:
+                continue
+            if instant < now:
+                overdue.append(item)
+            elif instant.date() <= week_end:
+                upcoming.append(item)
+
+        return jsonify(requests=sorted(requests, key=lambda item: item['request']['created']),
+                       overdue=sorted(overdue, key=lambda item: item['deadline']),
+                       upcoming=sorted(upcoming, key=lambda item: item['deadline']), reviews=reviews)
+
     @app.get('/api/deals/reminders')
     def deal_reminders():
         with db() as q:
@@ -482,10 +539,15 @@ def create_app(config=None):
                 full = json.loads(row['data'])
                 task = next((c for c in full['calls'] if c['id'] == (data or {}).get('taskId') and c.get('assigneeId') == g.user['id']), None)
                 archived = {p['id'] for p in full['partners'] if p.get('archived')}
-                if task is None or not in_call_queue(task, archived) or type(data.get('done')) is not bool:
+                if task is None or task.get('workStatus') == 'cancelled' or not in_call_queue(task, archived) or type(data.get('done')) is not bool:
                     abort(403, 'Можно менять статус только своей задачи')
                 prior = dict(task)
+                if task.get('reviewRequired') and data['done'] and not task.get('done'):
+                    abort(403, 'Эту задачу нужно сдать на проверку')
                 task['done'] = data['done']
+                if not task['done'] and prior.get('done'):
+                    for key in ('reviewStatus', 'reviewComment', 'reviewBy'):
+                        task.pop(key, None)
                 repeat_parents = {c.get('repeatParent') for c in full['calls']}
                 following = repeat_task(task, prior, repeat_parents)
                 if following and task.get('partner') not in archived and not task.get('deletionRequested'):
@@ -569,7 +631,8 @@ def create_app(config=None):
                 data['deals'] = update_deals(data['deals'], previous_data['deals'], g.user, active_users)
                 publish_search_cargo(data, previous_data, g.user)
             if 'calls' not in hidden:
-                task_transitions(data, previous_data, g.user, active_users)
+                task_transitions(q, data, previous_data, g.user, active_users,
+                                 {deal['id'] for deal in visible_deals(data['deals'], g.user)})
             validate_state(data)
             result = q('UPDATE workspace SET data=?,revision=revision+1 WHERE id=1 AND revision=?',
                        (json.dumps(data, ensure_ascii=False, allow_nan=False), revision))
