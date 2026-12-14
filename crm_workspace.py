@@ -112,6 +112,52 @@ def validate_task_parts(task, prior, tasks, user):
             abort(403, 'Создавать подзадачи можно только в своих задачах')
 
 
+def apply_task_review(task, prior, user):
+    action = task.pop('reviewAction', '')
+    comment = task.pop('reviewResponse', '')
+    required = task.get('reviewRequired', False)
+    manager = not prior or user['role'] in ('owner', 'admin') or prior.get('createdBy') == user['id']
+    if type(required) is not bool:
+        abort(400, 'Неверная настройка приёмки')
+    if prior and required != prior.get('reviewRequired', False) and not manager:
+        abort(403, 'Приёмку настраивает постановщик или администратор')
+    for key in ('reviewStatus', 'reviewComment', 'reviewBy'):
+        if task.get(key) != prior.get(key):
+            abort(403, 'Статус проверки изменяется сервером')
+    pending = prior.get('reviewStatus') == 'pending'
+    if pending and (not required or task.get('result', '') != prior.get('result', '')
+                    or task.get('assigneeId') != prior.get('assigneeId')):
+        abort(409, 'Сначала прими результат или верни задачу на доработку')
+    if action == 'submit':
+        if not prior or task.get('assigneeId') != user['id'] or prior.get('assigneeId') != user['id']:
+            abort(403, 'Результат сдаёт исполнитель сохранённой задачи')
+        if not required or pending or prior.get('done') or task.get('workStatus') == 'cancelled':
+            abort(409, 'Эту задачу сейчас нельзя отправить на проверку')
+        result = task.get('result', '')
+        if not isinstance(result, str) or not result.strip():
+            abort(400, 'Укажи результат выполнения')
+        task.update(result=result.strip(), reviewStatus='pending', done=False)
+    elif action in ('accept', 'return'):
+        if not manager:
+            abort(403, 'Результат принимает постановщик или администратор')
+        if not pending or prior.get('workStatus') == 'cancelled' or task.get('workStatus') == 'cancelled':
+            abort(409, 'Задача больше не на проверке')
+        if action == 'return' and (not isinstance(comment, str) or not 1 <= len(comment.strip()) <= 500):
+            abort(400, 'Укажи, что нужно доработать (до 500 символов)')
+        task.update(reviewStatus='accepted' if action == 'accept' else 'rework',
+                    reviewComment=comment.strip() if action == 'return' else '',
+                    reviewBy=user['name'], done=action == 'accept')
+    elif action:
+        abort(400, 'Неизвестное действие приёмки')
+    elif (required or prior.get('reviewRequired')) and task.get('done') and not prior.get('done'):
+        abort(403, 'Эту задачу нужно сдать на проверку')
+    elif pending and task.get('workStatus') == 'cancelled':
+        abort(409, 'Сначала верни задачу с проверки')
+    elif prior.get('done') and not task.get('done'):
+        for key in ('reviewStatus', 'reviewComment', 'reviewBy'):
+            task.pop(key, None)
+
+
 def task_transitions(q, data, previous, user, active_users, accessible_deals):
     old = {c['id']: c for c in previous['calls']}
     member = user['role'] == 'member'
@@ -160,6 +206,7 @@ def task_transitions(q, data, previous, user, active_users, accessible_deals):
         validate_task_parts(task, prior, tasks, user)
         validate_schedule(task, prior)
         apply_deadline_change(q, task, prior, user)
+        apply_task_review(task, prior, user)
         validate_schedule(task, prior)
         next_task = repeat_task(task, prior, repeat_parents)
         if next_task and task.get('partner') not in archived and not task.get('deletionRequested'):
@@ -209,6 +256,8 @@ def repeat_task(task, prior, repeat_parents):
     next_date = date.fromisoformat(task['date']) + timedelta(days=REPEAT[repeat])
     following = dict(task, id=str(uuid.uuid4()), date=next_date.isoformat(), done=False,
                      workStatus='open', result='', repeatParent=task['id'])
+    for key in ('reviewStatus', 'reviewComment', 'reviewBy'):
+        following.pop(key, None)
     if task.get('checklist'):
         following['checklist'] = json.dumps(
             [dict(text=item['text'], done=False) for item in json.loads(task['checklist'])],

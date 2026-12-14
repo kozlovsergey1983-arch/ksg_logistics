@@ -429,7 +429,7 @@ def create_app(config=None):
         archived = {partner['id'] for partner in workspace['partners'] if partner.get('archived')}
         now = datetime.now(MOSCOW)
         week_end = now.date() + timedelta(days=6)
-        requests, overdue, upcoming = [], [], []
+        requests, overdue, upcoming, reviews = [], [], [], []
         for task in workspace['calls']:
             if (task.get('done') or task.get('workStatus') == 'cancelled'
                     or task.get('deletionRequested') or not in_call_queue(task, archived)):
@@ -439,6 +439,8 @@ def create_app(config=None):
             item = dict(id=task['id'], name=task['name'], assigneeId=owner_id,
                         assignee=names.get(owner_id, 'Сотрудник недоступен') if owner_id else 'Без исполнителя',
                         deadline=[date, time_value])
+            if task.get('reviewStatus') == 'pending':
+                reviews.append(dict(item, result=task.get('result') or ''))
             if task['id'] in pending:
                 requests.append(dict(item, request=pending[task['id']]))
             if not date:
@@ -454,7 +456,7 @@ def create_app(config=None):
 
         return jsonify(requests=sorted(requests, key=lambda item: item['request']['created']),
                        overdue=sorted(overdue, key=lambda item: item['deadline']),
-                       upcoming=sorted(upcoming, key=lambda item: item['deadline']))
+                       upcoming=sorted(upcoming, key=lambda item: item['deadline']), reviews=reviews)
 
     @app.get('/api/deals/reminders')
     def deal_reminders():
@@ -535,7 +537,12 @@ def create_app(config=None):
                 if task is None or task.get('workStatus') == 'cancelled' or not in_call_queue(task, archived) or type(data.get('done')) is not bool:
                     abort(403, 'Можно менять статус только своей задачи')
                 prior = dict(task)
+                if task.get('reviewRequired') and data['done'] and not task.get('done'):
+                    abort(403, 'Эту задачу нужно сдать на проверку')
                 task['done'] = data['done']
+                if not task['done'] and prior.get('done'):
+                    for key in ('reviewStatus', 'reviewComment', 'reviewBy'):
+                        task.pop(key, None)
                 repeat_parents = {c.get('repeatParent') for c in full['calls']}
                 following = repeat_task(task, prior, repeat_parents)
                 if following and task.get('partner') not in archived and not task.get('deletionRequested'):

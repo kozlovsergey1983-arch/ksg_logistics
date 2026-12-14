@@ -1408,7 +1408,7 @@ function callRows(limit=999){
     ${linked?`<button onclick="viewDeal('${linked.id}')">Открыть сделку</button>`:''}
     ${/^\+?\d{7,15}$/.test(dial)?`<a class="link" href="tel:${dial}">Позвонить</a>`:''}
     <button onclick="callForm('${c.id}')">Изменить</button>
-    ${c.workStatus==='cancelled'?'':`<button onclick="finishCall('${c.id}')">${c.done?'Вернуть':'✓ Готово'}</button>`}
+    ${c.workStatus==='cancelled'||(c.reviewRequired&&!c.done)?'':`<button onclick="finishCall('${c.id}')">${c.done?'Вернуть':'✓ Готово'}</button>`}
     ${currentUser.role==='member'?(c.deletionRequested?'<button disabled>Запрос отправлен</button>':`<button onclick="requestCallDeletion('${c.id}')">Пометить на удаление</button>`):
      `${c.deletionRequested?`<button onclick="cancelCallDeletion('${c.id}')">Снять пометку</button>`:''}<button onclick="deleteCall('${c.id}')">Удалить</button>`}
    </div></div>`;

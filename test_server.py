@@ -197,6 +197,42 @@ class CRMTest(unittest.TestCase):
         self.assertFalse(updated['overdue'])
         self.assertEqual({item['id'] for item in updated['upcoming']}, {'control-soon', 'control-late'})
 
+    def test_task_result_required_review_and_return(self):
+        worker, worker_id = self.ready_member()
+        state = self.owner.get('/api/state').json
+        state['data']['calls'].append(dict(id='review-task', name='Проверить перевозчика',
+                                          assigneeId=worker_id, reviewRequired=True))
+        self.assertEqual(self.write(self.owner, state).status_code, 200)
+        worker_state = worker.get('/api/state').json
+        task = worker_state['data']['calls'][0]
+        task['done'] = True
+        self.assertEqual(self.write(worker, worker_state).status_code, 403)
+        task.update(done=False, reviewAction='submit', result='  ')
+        self.assertEqual(self.write(worker, worker_state).status_code, 400)
+        task['result'] = 'Документы проверены'
+        self.assertEqual(self.write(worker, worker_state).status_code, 200)
+        group = self.owner.get('/api/calls/control').json['reviews']
+        self.assertEqual([(item['id'], item['result']) for item in group],
+                         [('review-task', 'Документы проверены')])
+        worker_state = worker.get('/api/state').json
+        worker_state['data']['calls'][0]['reviewAction'] = 'accept'
+        self.assertEqual(self.write(worker, worker_state).status_code, 403)
+        owner_state = self.owner.get('/api/state').json
+        task = next(item for item in owner_state['data']['calls'] if item['id'] == 'review-task')
+        task.update(reviewAction='return', reviewResponse='Проверить срок страхования')
+        self.assertEqual(self.write(self.owner, owner_state).status_code, 200)
+        worker_state = worker.get('/api/state').json
+        task = worker_state['data']['calls'][0]
+        self.assertEqual(task['reviewComment'], 'Проверить срок страхования')
+        task.update(reviewAction='submit', result='Страховка действительна')
+        self.assertEqual(self.write(worker, worker_state).status_code, 200)
+        owner_state = self.owner.get('/api/state').json
+        task = next(item for item in owner_state['data']['calls'] if item['id'] == 'review-task')
+        task['reviewAction'] = 'accept'
+        self.assertEqual(self.write(self.owner, owner_state).status_code, 200)
+        self.assertTrue(worker.get('/api/state').json['data']['calls'][0]['done'])
+        self.assertFalse(self.owner.get('/api/calls/control').json['reviews'])
+
     def test_deal_report_and_visibility(self):
         import io
         from openpyxl import load_workbook

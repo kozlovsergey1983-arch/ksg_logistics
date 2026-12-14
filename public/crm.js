@@ -21,6 +21,8 @@ const workTaskStatuses = [['open','Новая'],['working','В работе'],['
 const workTaskPriorities = [['normal','Обычный'],['high','Высокий']];
 const taskActive = task => !task.done && task.workStatus !== 'cancelled';
 const taskWorkLabel = task => task.done ? 'Выполнена' :
+    task.reviewStatus === 'pending' ? 'На проверке' :
+    task.reviewStatus === 'rework' ? 'На доработке' :
     (workTaskStatuses.find(([key]) => key === task.workStatus)?.[1] || 'Новая');
 
 function taskChecklist(task){
@@ -83,7 +85,7 @@ async function loadTaskControl(panel){
     try{
         const data=await api('/calls/control');
         if(!panel.isConnected)return;
-        const groups=[['requests','Запросы на перенос'],['overdue','Просрочено'],['upcoming','Ближайшие сроки']];
+        const groups=[['requests','Запросы на перенос'],['reviews','На проверке'],['overdue','Просрочено'],['upcoming','Ближайшие сроки']];
         const assignees=new Map(groups.flatMap(([key])=>data[key].map(item=>['user:'+item.assigneeId,item.assignee])));
         const draw=()=>{
             const relevant=key=>data[key].filter(item=>!taskControlAssignee||'user:'+item.assigneeId===taskControlAssignee);
@@ -97,7 +99,8 @@ async function loadTaskControl(panel){
               ${items.map(item=>`<article class="row task-control-row" data-control-task="${esc(item.id)}">
                 <div><strong>${esc(item.name)}</strong><small>${esc(item.assignee)} · ${esc(deadlineText(item.deadline))}</small>
                 ${item.request?`<p>Предложен срок: <strong>${esc(deadlineText(item.request.proposed))}</strong></p>
-                   <p>${esc(item.request.reason)}</p><small>Запросил: ${esc(item.request.requestedBy)}</small>`:''}</div>
+                   <p>${esc(item.request.reason)}</p><small>Запросил: ${esc(item.request.requestedBy)}</small>`:''}
+                ${item.result?`<p>Результат: ${esc(item.result)}</p>`:''}</div>
                 <div class="actions">
                   <button type="button" data-control-open>Открыть задачу</button>
                   ${item.request?'<button type="button" class="primary" data-control-decide="approved">Согласовать</button><button type="button" data-control-decide="rejected">Отклонить</button>':''}
@@ -188,6 +191,24 @@ function bindDeadlineFields(editor, task){
     }).catch(error=>{if(editor.isConnected)history.textContent=error.message;});
 }
 
+function bindTaskReview(editor, task){
+    const submit=editor.querySelector('[data-review-submit]');
+    if(submit)editor.querySelector(':scope > .actions').append(submit);
+    let dirty=false;
+    editor.addEventListener('input',()=>{dirty=true;});
+    for(const button of editor.querySelectorAll('[data-task-review]')){
+        button.onclick=()=>{
+            if(dirty&&!confirm('Принять решение без сохранения правок карточки?'))return;
+            const current=db.calls.find(item=>item.id===task.id);
+            if(!current)return;
+            const action=button.dataset.taskReview;
+            const response=action==='return'?prompt('Что нужно доработать?'):'';
+            if(action==='return'&&(!response||!response.trim()))return;
+            put('calls',{...current,reviewAction:action,reviewResponse:response});
+        };
+    }
+}
+
 async function callForm(id, {kind = '', dealId = '', quick = false, parentTaskId = ''} = {}) {
     const parent = db.calls.find(c => c.id === parentTaskId);
     if (parentTaskId && !parent) return toast('Основная задача недоступна');
@@ -220,6 +241,8 @@ async function callForm(id, {kind = '', dealId = '', quick = false, parentTaskId
     const linked = task.dealId && !availableDeals.some(([key]) => key === task.dealId);
     if (linked) availableDeals.push([task.dealId, 'Связанная сделка']);
     const creator = task.createdBy === actor.id ? actor.name : people.find(([key]) => key === task.createdBy)?.[1] || task.createdByName;
+    const canReview=actor.role!=='member'||task.createdBy===actor.id;
+    const pending=task.reviewStatus==='pending';
     const main = field('name', 'Что нужно сделать?', task.name, 'text', true) + assignment +
         field('date', 'Срок / дата звонка', task.date, 'date') +
         field('time', 'Время (Москва)', task.time || (!id && task.date ? '10:00' : ''), 'time') +
@@ -233,12 +256,14 @@ async function callForm(id, {kind = '', dealId = '', quick = false, parentTaskId
          ${!id || actor.role!=='member' || task.createdBy===actor.id?
             `<label class="row task-form-wide"><input type="checkbox" name="deadlineApproval" ${task.deadlineApproval?'checked':''}>
               Согласовывать перенос срока</label>`:''}
+         ${!id || canReview?`<label class="row task-form-wide"><input type="checkbox" name="reviewRequired"
+            ${task.reviewRequired?'checked':''} ${pending?'disabled':''}>Принимать результат задачи</label>`:''}
          <label>Контрагент<select name="partner">${options([['', 'Без привязки'], ...partners.map(p => [p.id, p.name])], task.partner)}</select></label>
          <label>Сделка<select name="dealId">${options([['', 'Без привязки'], ...availableDeals], task.dealId)}</select></label>
          <label>Повтор<select name="repeat">${options(repeatOptions, task.repeat)}</select></label>
          <label>Напоминание<select name="reminder">${options(reminderOptions, task.reminder)}</select></label>
          <label class="task-form-wide">Описание<textarea name="description">${esc(task.description)}</textarea></label>
-         <label class="task-form-wide">Итог задачи или звонка<textarea name="result">${esc(task.result)}</textarea></label>`;
+         <label class="task-form-wide">Итог задачи или звонка<textarea name="result" ${pending?'readonly':''}>${esc(task.result)}</textarea></label>`;
     const mainTask = db.calls.find(c => c.id === task.parentTaskId);
     const children = id ? db.calls.filter(c => c.parentTaskId === id) : [];
     const checklist = taskChecklist(task);
@@ -258,15 +283,26 @@ async function callForm(id, {kind = '', dealId = '', quick = false, parentTaskId
         <details class="task-form-wide"><summary>История сроков</summary>
           <div class="task-deadline-history" data-deadline-history>Загрузка…</div>
         </details>`:'';
+    const reviewActions=id&&task.reviewRequired?`<fieldset class="task-form-wide task-parts"><legend>Приёмка результата</legend>
+        <p>${esc(taskWorkLabel(task))}</p>
+        ${task.reviewComment?`<p>${esc(task.reviewBy)} · ${esc(task.reviewComment)}</p>`:''}
+        ${pending&&canReview?`<div class="actions">
+          <button type="button" class="primary" data-task-review="accept">Принять результат</button>
+          <button type="button" data-task-review="return">Вернуть на доработку</button>
+        </div>`:''}
+        ${!pending&&taskActive(task)&&task.assigneeId===actor.id?
+           '<button type="submit" data-review-submit="submit">Отправить на проверку</button>':''}
+    </fieldset>`:'';
     form(id ? 'Изменить задачу' : parentTaskId ? 'Новая подзадача' : kind === 'Звонок' ? 'Запланировать звонок' : 'Новая задача',
-        main + (quick ? `<details class="task-form-wide"><summary>Дополнительные поля</summary><div class="formgrid">${advanced}</div></details>` : advanced) + (quick ? `<details class="task-form-wide"><summary>Чек-лист</summary>${parts}</details>` : parts) + deadlines,
-        `saveCall(this,'${id || ''}','${parentTaskId}')`);
+        main + (quick ? `<details class="task-form-wide"><summary>Дополнительные поля</summary><div class="formgrid">${advanced}</div></details>` : advanced) + (quick ? `<details class="task-form-wide"><summary>Чек-лист</summary>${parts}</details>` : parts) + deadlines + reviewActions,
+        `saveCall(this,'${id || ''}','${parentTaskId}',event.submitter?.dataset.reviewSubmit || '')`);
     const editor=$('#modal form');
     bindTaskParts(editor, task);
     bindDeadlineFields(editor, task);
+    bindTaskReview(editor, task);
 }
 
-function saveCall(form, id, parentTaskId = '') {
+function saveCall(form, id, parentTaskId = '', reviewAction = '') {
     const value = values(form);
     const previous = db.calls.find(c => c.id === id);
     if (!value.date && (value.time || value.repeat || value.reminder)) {
@@ -277,6 +313,12 @@ function saveCall(form, id, parentTaskId = '') {
     }
     if (value.date && !value.time && value.date!==previous?.date) value.time = '10:00';
     if (form.elements.deadlineApproval) value.deadlineApproval=form.elements.deadlineApproval.checked;
+    if(form.elements.reviewRequired&&!form.elements.reviewRequired.disabled)value.reviewRequired=form.elements.reviewRequired.checked;
+    if(reviewAction&&!value.result?.trim()){
+        showFieldError(form.elements.result,'Укажи результат выполнения');
+        form.elements.result.focus();
+        return;
+    }
     if(previous?.date&&(value.date!==previous.date||value.time!==(previous.time||''))&&!value.deadlineReason.trim()){
         const input=form.elements.deadlineReason;
         input.closest('label').hidden=false;
@@ -288,7 +330,7 @@ function saveCall(form, id, parentTaskId = '') {
         text: row.querySelector('input[type=text]').value.trim(), done: row.querySelector('input[type=checkbox]').checked
     })).filter(item => item.text);
     put('calls', {...previous, ...value, id: id || uid(), done: previous?.done || false,
-        checklist: JSON.stringify(items), parentTaskId: previous?.parentTaskId || parentTaskId,
+        checklist: JSON.stringify(items), reviewAction, parentTaskId: previous?.parentTaskId || parentTaskId,
         assigneeId: currentUser.role === 'member' ? currentUser.id : value.assigneeId});
 }
 
@@ -380,9 +422,9 @@ function calendarShell() {
     const agenda = (tasksByDay.get(base) || []).map(c => `<article class="calendar-agenda-item ${calendarEventClass(c)}">
         <div class="calendar-agenda-title"><time>${esc(c.time || '')}</time><strong>${esc(c.name)}</strong></div>
         ${c.topic ? `<p>${esc(c.topic)}</p>` : ''}
-        ${c.done || c.workStatus === 'cancelled' ? `<span class="badge">${taskWorkLabel(c)}</span>` : taskInstant(c) < Date.now() ? '<span class="badge amber">Просрочена</span>' : ''}
+        ${c.done || c.workStatus === 'cancelled' || c.reviewStatus === 'pending' || c.reviewStatus === 'rework' ? `<span class="badge">${taskWorkLabel(c)}</span>` : taskInstant(c) < Date.now() ? '<span class="badge amber">Просрочена</span>' : ''}
         <div class="calendar-agenda-actions"><button onclick="callForm('${c.id}')">Изменить</button>
-        ${c.workStatus === 'cancelled' ? '' : `<button onclick="finishCall('${c.id}')">${c.done ? 'Вернуть' : 'Готово'}</button>`}
+        ${c.workStatus === 'cancelled' || (c.reviewRequired&&!c.done) ? '' : `<button onclick="finishCall('${c.id}')">${c.done ? 'Вернуть' : 'Готово'}</button>`}
         ${c.partner && db.partners.some(p => p.id === c.partner) ? `<button onclick="partnerForm('${c.partner}')">${esc(db.partners.find(p => p.id === c.partner).name)}</button>` : ''}</div>
         </article>`).join('');
     return `<div class="calendar-workspace">
