@@ -804,3 +804,119 @@ async function pollCrm() {
     }
 }
 setInterval(pollCrm, 8000);
+
+const taskBoardColumns = [...workTaskStatuses.slice(0, 3), ['rework', 'На доработке'],
+    ['pending', 'На проверке'], ['done', 'Выполнена'], workTaskStatuses[3]];
+
+function taskBoardStage(task) {
+    if (task.done) return 'done';
+    if (task.workStatus === 'cancelled') return 'cancelled';
+    return task.reviewStatus === 'pending' || task.reviewStatus === 'rework'
+        ? task.reviewStatus : task.workStatus || 'open';
+}
+
+function taskBoardTargets(task) {
+    const stage = taskBoardStage(task);
+    const canReview = currentUser.role !== 'member' || task.createdBy === currentUser.id;
+    if (stage === 'pending') return canReview ? ['done', 'rework'] : [];
+    if (stage === 'rework' && task.reviewRequired) {
+        return task.assigneeId === currentUser.id ? ['pending'] : [];
+    }
+    const active = ['open', 'working', 'paused'].filter(value => value !== stage);
+    if (stage === 'done' || stage === 'cancelled') return active;
+    if (!task.reviewRequired) return [...active, 'done', 'cancelled'];
+    return task.assigneeId === currentUser.id ? [...active, 'pending', 'cancelled'] : [...active, 'cancelled'];
+}
+
+function taskMoveSelect(task) {
+    const targets = taskBoardTargets(task);
+    return targets.length ? `<select aria-label="Переместить задачу" data-task-move>
+        <option value="">Переместить…</option>${options(taskBoardColumns.filter(([key]) => targets.includes(key)), '')}</select>` : '';
+}
+
+function taskBoard(tasks) {
+    const groups = new Map(taskBoardColumns.map(([key]) => [key, []]));
+    for (const task of tasks) groups.get(taskBoardStage(task)).push(taskCard(task, true));
+    return `<div class="task-board" data-task-board>${taskBoardColumns.map(([key, label]) => {
+        const cards = groups.get(key);
+        return `<section class="task-lane" data-task-stage="${key}" aria-label="${label}">
+            <h2>${label} <span class="badge">${cards.length}</span></h2>
+            ${cards.join('') || '<p class="task-lane-empty">Нет задач</p>'}
+        </section>`;
+    }).join('')}</div>`;
+}
+
+async function moveTaskCard(id, stage) {
+    const task = db.calls.find(item => item.id === id);
+    if (!task || !taskBoardTargets(task).includes(stage)) return;
+    if (stage === 'pending' || task.reviewStatus === 'pending') return callForm(id);
+    if (task.done) return finishCall(id, stage);
+    if (stage === 'done') return finishCall(id);
+    const candidate = structuredClone(db);
+    candidate.calls.find(item => item.id === id).workStatus = stage;
+    const saved = await persist(candidate);
+    if (page === 'Задачи и звонки' && taskView === 'board') render();
+    if (saved) toast('Статус задачи обновлён');
+}
+
+function bindTaskBoard(board) {
+    if (currentUser.role !== 'member' && board.querySelector('[data-task-assignee]:not([data-task-assignee=""])')) {
+        api('/task-assignees').then(({users}) => {
+            if (!board.isConnected) return;
+            const names = new Map(users.map(user => [user.id, user.name]));
+            for (const label of board.querySelectorAll('[data-task-assignee]:not([data-task-assignee=""])')) {
+                label.textContent = 'Исполнитель: ' + (names.get(label.dataset.taskAssignee) || 'Неактивный сотрудник');
+            }
+        }).catch(() => {});
+    }
+    board.addEventListener('change', event => {
+        const select = event.target.closest('[data-task-move]');
+        if (!select) return;
+        const stage = select.value;
+        select.value = '';
+        if (stage) moveTaskCard(select.closest('[data-task-id]').dataset.taskId, stage);
+    });
+    let draggedId = '';
+    let highlighted = null;
+    const highlight = lane => {
+        if (highlighted === lane) return;
+        highlighted?.classList.remove('task-lane-target');
+        lane?.classList.add('task-lane-target');
+        highlighted = lane;
+    };
+    board.addEventListener('dragstart', event => {
+        const card = event.target.closest('[data-task-id]');
+        if (!card || event.target.closest('button, a, select') || !card.querySelector('[data-task-move]')) {
+            event.preventDefault();
+            return;
+        }
+        draggedId = card.dataset.taskId;
+        event.dataTransfer.setData('text/plain', draggedId);
+        event.dataTransfer.effectAllowed = 'move';
+    });
+    board.addEventListener('dragover', event => {
+        const lane = event.target.closest('[data-task-stage]');
+        const task = db.calls.find(item => item.id === draggedId);
+        const allowed = lane && task && taskBoardTargets(task).includes(lane.dataset.taskStage);
+        highlight(allowed ? lane : null);
+        if (!allowed) return;
+        event.preventDefault();
+        event.dataTransfer.dropEffect = 'move';
+    });
+    board.addEventListener('dragleave', event => {
+        if (!board.contains(event.relatedTarget)) highlight(null);
+    });
+    board.addEventListener('drop', event => {
+        const lane = event.target.closest('[data-task-stage]');
+        if (!lane || !draggedId) return;
+        event.preventDefault();
+        const id = draggedId;
+        draggedId = '';
+        highlight(null);
+        moveTaskCard(id, lane.dataset.taskStage);
+    });
+    board.addEventListener('dragend', () => {
+        draggedId = '';
+        highlight(null);
+    });
+}

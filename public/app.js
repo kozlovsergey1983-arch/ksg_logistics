@@ -1358,6 +1358,7 @@ const taskFilters = [
  ['all','Все'],['mine','Мои задачи'],['assigned','Я поставил'],['today','Сегодня'],
  ['tomorrow','Завтра'],['week','На 7 дней'],['late','Просрочено'],['no-date','Без срока'],['done','Выполнено']
 ];
+let taskView = 'list';
 function renderTasks(root){
  if(taskControlOpen&&currentUser.role!=='member')return renderTaskControl(root);
  taskControlOpen=false;
@@ -1365,12 +1366,15 @@ function renderTasks(root){
   `<div class="actions">${addbtn('Новая задача',"callForm('',{quick:true})")}
    <button onclick="callForm('',{kind:'Звонок',quick:true})">Запланировать звонок</button>
    ${currentUser.role!=='member'?'<button onclick="taskControlOpen=true;render()">Контроль поручений</button>':''}</div>`)+
-  `<section class="panel"><div class="chips task-status-filters" aria-label="Фильтр задач">
+  `<section class="panel"><div class="chips task-view-switch" role="group" aria-label="Вид задач">
+   ${[['list','Список'],['board','Канбан']].map(([value,label])=>`<button aria-pressed="${taskView===value}" onclick="taskView='${value}';render()">${label}</button>`).join('')}
+  </div><div class="chips task-status-filters" aria-label="Фильтр задач">
    ${taskFilters.map(([value,label])=>`<button aria-pressed="${taskStatusFilter===value}" onclick="taskStatusFilter='${value}';render()">${label}</button>`).join('')}
   </div><label>Тип<select onchange="taskTypeFilter=this.value;render()">${['Все',...taskTypes].map(t=>`<option ${t===taskTypeFilter?'selected':''}>${t}</option>`).join('')}</select></label>
-  ${callRows()}</section>`;
+  ${taskView==='board'?taskBoard(filteredTasks()):callRows()}</section>`;
+ if(taskView==='board')bindTaskBoard(root.querySelector('[data-task-board]'));
 }
-function callRows(limit=999){
+function filteredTasks(){
  const base=today();
  const dayAhead=days=>new Date(Date.parse(base+'T00:00:00Z')+days*86400000).toISOString().slice(0,10);
  const tomorrow=dayAhead(1), weekEnd=dayAhead(6);
@@ -1389,32 +1393,37 @@ function callRows(limit=999){
  };
  return db.calls.filter(c=>callInQueue(c)&&(page!=='Задачи и звонки'||taskTypeFilter==='Все'||taskType(c)===taskTypeFilter)&&matches(c))
   .sort((a,b)=>Number(taskActive(b))-Number(taskActive(a))||
-   ((a.date||'9999')+' '+(a.time||'')).localeCompare((b.date||'9999')+' '+(b.time||'')))
-  .slice(0,limit).map(c=>{
+   ((a.date||'9999')+' '+(a.time||'')).localeCompare((b.date||'9999')+' '+(b.time||'')));
+}
+function taskCard(c, onBoard=false){
    const linked=db.deals.find(deal=>deal.id===c.dealId);
    const dial=String(c.phone||'').replace(/[ ()-]/g,'');
    const late=taskActive(c)&&c.date&&taskInstant(c)<Date.now();
    const checklist=taskChecklist(c);
    const mainTask=db.calls.find(task=>task.id===c.parentTaskId);
-   return `<div class="row task-card"><div>
+   return `<div class="row task-card" ${onBoard?`data-task-id="${esc(c.id)}" draggable="true"`: ''}><div>
     <span class="badge task-type" data-type="${esc(taskType(c))}">${esc(taskType(c))}</span> <strong>${esc(c.name)}</strong>
     ${c.deletionRequested?' <span class="badge amber">На удаление</span>':''}
     ${c.priority==='high'?' <span class="badge amber">Высокий приоритет</span>':''}
     ${checklist.length?`<small>Чек-лист: ${checklist.filter(item=>item.done).length} из ${checklist.length}</small>`:''}
     ${c.parentTaskId?`<small>Подзадача${mainTask?' · '+esc(mainTask.name):''}</small>`:''}
+    ${onBoard?`<small data-task-assignee="${esc(c.assigneeId||'')}">Исполнитель: ${c.assigneeId===currentUser.id?esc(currentUser.name):c.assigneeId?'—':'Не назначен'}</small>`:''}
     <small>${[c.phone,c.topic,c.result].filter(Boolean).map(esc).join(' · ')}</small>
     </div><div class="actions"><span class="badge">${esc(taskWorkLabel(c))}</span>
     <span class="badge ${late?'amber':'gray'}">${late?'Просрочено · ':''}${c.date?esc([c.date,c.time].filter(Boolean).join(' ')):'Без срока'}</span>
     ${linked?`<button onclick="viewDeal('${linked.id}')">Открыть сделку</button>`:''}
     ${/^\+?\d{7,15}$/.test(dial)?`<a class="link" href="tel:${dial}">Позвонить</a>`:''}
     <button onclick="callForm('${c.id}')">Изменить</button>
+    ${onBoard?taskMoveSelect(c):''}
     ${c.workStatus==='cancelled'||(c.reviewRequired&&!c.done)?'':`<button onclick="finishCall('${c.id}')">${c.done?'Вернуть':'✓ Готово'}</button>`}
     ${currentUser.role==='member'?(c.deletionRequested?'<button disabled>Запрос отправлен</button>':`<button onclick="requestCallDeletion('${c.id}')">Пометить на удаление</button>`):
      `${c.deletionRequested?`<button onclick="cancelCallDeletion('${c.id}')">Снять пометку</button>`:''}<button onclick="deleteCall('${c.id}')">Удалить</button>`}
    </div></div>`;
-  }).join('')||'<div class="empty">Нет задач по этим фильтрам</div>';
+ }
+function callRows(limit=999){
+ return filteredTasks().slice(0,limit).map(task=>taskCard(task)).join('')||'<div class="empty">Нет задач по этим фильтрам</div>';
 }
-async function finishCall(id){const next=structuredClone(db),c=next.calls.find(x=>x.id===id);if(!c||c.workStatus==='cancelled')return;c.done=!c.done;if(c.done)if(canOpen('notes'))next.notes.unshift({id:uid(),date:new Date().toISOString(),partner:c.partner||'',text:`Задача выполнена (${taskType(c)}): ${c.name}. ${c.topic||''}`});await persist(next);render()}
+async function finishCall(id, workStatus){const next=structuredClone(db),c=next.calls.find(x=>x.id===id);if(!c||c.workStatus==='cancelled')return;c.done=!c.done;if(workStatus)c.workStatus=workStatus;if(c.done)if(canOpen('notes'))next.notes.unshift({id:uid(),date:new Date().toISOString(),partner:c.partner||'',text:`Задача выполнена (${taskType(c)}): ${c.name}. ${c.topic||''}`});await persist(next);render()}
 function templateForm(id){let t=db.templates.find(x=>x.id===id)||{};form('Редактор шаблона',field('name','Название',t.name,'text',true)+select('type','Тип',['Звонок','Письмо'],t.type)+`<label style="grid-column:1/-1">Текст (замени поля в фигурных скобках)<textarea name="text" id="templateText" required style="min-height:300px">${esc(t.text)}</textarea></label><button type="button" onclick="copyText()">Скопировать текст</button>`,`saveTemplate(this,'${id||''}')`)}function saveTemplate(f,id){let v=values(f);if(!v.name||!v.text)return toast('Заполни название и текст');put('templates',{...v,id:id||uid()})}async function copyText(){try{await navigator.clipboard.writeText($('#templateText').value);toast('Текст скопирован')}catch{$('#templateText').select();toast('Выделено — скопируй текст вручную')}}
 function history(partner){let a=db.notes.filter(n=>!partner||n.partner===partner);return a.map(n=>`<div class="note timeline-note"><small>${new Date(n.date).toLocaleString('ru-RU',{timeZone:'Europe/Moscow'})} · ${esc(db.partners.find(p=>p.id===n.partner)?.name||'Общая заметка')}</small><div style="white-space:pre-wrap">${esc(n.text)}</div></div>`).join('')||'<p>История пока пуста</p>'}function noteForm(partner=''){if($('#modal').open)closeModal();form('Новая заметка',`<label style="grid-column:1/-1">Контрагент<select name="partner"><option value="">Общая заметка</option>${db.partners.map(p=>`<option value="${p.id}" ${partner===p.id?'selected':''}>${esc(p.name)}</option>`).join('')}</select></label><label style="grid-column:1/-1">Итог контакта / договорённости<textarea name="text" required></textarea></label>`,`put('notes',{...values(this),id:uid(),date:new Date().toISOString()})`)}function backup(){let a=document.createElement('a'),u=URL.createObjectURL(new Blob([JSON.stringify(db,null,2)],{type:'application/json'}));a.href=u;a.download='ksg-backup-'+today()+'.json';a.click();setTimeout(()=>URL.revokeObjectURL(u),5000)}async function restore(e){try{if(currentUser.role==='member')return toast('Импорт доступен администратору');const f=e.target.files[0];if(!f)return;if(f.size>4000000)throw Error('Файл должен быть меньше 4 МБ');const x=JSON.parse(await f.text());if(!['items','partners','deals','calls','notes','templates'].every(k=>Array.isArray(x[k])))throw Error('Неверный формат резервной копии');if(confirm('Заменить общую базу данными из файла? Сначала сохрани текущую базу кнопкой Экспорт.')){if(await persist(x)){render();toast('Данные импортированы')}}}catch(err){toast(err.message)}e.target.value=''}
 
