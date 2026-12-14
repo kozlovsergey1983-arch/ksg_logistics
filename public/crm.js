@@ -210,6 +210,11 @@ function bindTaskReview(editor, task){
 }
 
 async function callForm(id, {kind = '', dealId = '', quick = false, parentTaskId = ''} = {}) {
+    const coldTask = db.calls.find(task => task.id === id);
+    if (coldTask?.coldBatchId || coldTask?.coldCompanyId) {
+        if (!canOpen('cold')) return toast('База обзвона недоступна');
+        return coldTask.coldBatchId ? openColdBatch(coldTask.coldBatchId) : coldOpen(coldTask.coldCompanyId);
+    }
     const parent = db.calls.find(c => c.id === parentTaskId);
     if (parentTaskId && !parent) return toast('Основная задача недоступна');
     const parentDeal = db.deals.find(deal => deal.id === parent?.dealId);
@@ -424,7 +429,7 @@ function calendarShell() {
         ${c.topic ? `<p>${esc(c.topic)}</p>` : ''}
         ${c.done || c.workStatus === 'cancelled' || c.reviewStatus === 'pending' || c.reviewStatus === 'rework' ? `<span class="badge">${taskWorkLabel(c)}</span>` : taskInstant(c) < Date.now() ? '<span class="badge amber">Просрочена</span>' : ''}
         <div class="calendar-agenda-actions"><button onclick="callForm('${c.id}')">Изменить</button>
-        ${c.workStatus === 'cancelled' || (c.reviewRequired&&!c.done) ? '' : `<button onclick="finishCall('${c.id}')">${c.done ? 'Вернуть' : 'Готово'}</button>`}
+        ${c.coldBatchId || c.coldCompanyId || c.workStatus === 'cancelled' || (c.reviewRequired&&!c.done) ? '' : `<button onclick="finishCall('${c.id}')">${c.done ? 'Вернуть' : 'Готово'}</button>`}
         ${c.partner && db.partners.some(p => p.id === c.partner) ? `<button onclick="partnerForm('${c.partner}')">${esc(db.partners.find(p => p.id === c.partner).name)}</button>` : ''}</div>
         </article>`).join('');
     return `<div class="calendar-workspace">
@@ -817,6 +822,7 @@ function taskBoardStage(task) {
 }
 
 function taskBoardTargets(task) {
+    if (task.coldBatchId || task.coldCompanyId) return [];
     const stage = taskBoardStage(task);
     const canReview = currentUser.role !== 'member' || task.createdBy === currentUser.id;
     if (stage === 'pending') return canReview ? ['done', 'rework'] : [];

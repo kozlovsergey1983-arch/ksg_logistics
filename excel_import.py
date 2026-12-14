@@ -18,7 +18,7 @@ def text(value):
     return str(value).strip()
 
 
-def read_contacts(stream):
+def read_contacts(stream, *, allow_missing_name=False):
     try:
         with ZipFile(stream) as archive:
             if sum(i.file_size for i in archive.infolist()) > 30 * 1024 * 1024:
@@ -44,7 +44,7 @@ def read_contacts(stream):
                 row = {h: text(v) for h, v in zip(headers, values) if h}
                 if not any(text(v) for v in values):
                     continue
-                if not (row.get('Компания') or row.get('Название')):
+                if not allow_missing_name and not (row.get('Компания') or row.get('Название')):
                     raise ValueError(f'Лист «{sheet.title}», строка {number}: нет названия компании')
                 if any(len(v) > 5000 for v in row.values()):
                     raise ValueError(f'Строка {number}: текст в ячейке превышает 5000 символов')

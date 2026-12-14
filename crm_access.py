@@ -14,9 +14,22 @@ SECTIONS = {
     'calculation': 'Расчёт рейса', 'deals': 'Сделки', 'partners': 'Контрагенты',
     'verification': 'Проверка по ИНН', 'tasks': 'Задачи и звонки', 'calendar': 'Календарь',
     'documents': 'Документы', 'contracts': 'Договоры', 'chat': 'Мессенджер',
+    'cold': 'База обзвона',
     'notes': 'Заметки', 'templates': 'Шаблоны',
 }
 ACTIONS = {
+    'templates.edit': ('templates', 'Редактировать скрипты, возражения и сообщения'),
+    'cold.view_queue': ('cold', 'Видеть очередь обзвона без ответственного'),
+    'cold.view_all': ('cold', 'Видеть базу обзвона всей команды'),
+    'cold.edit': ('cold', 'Добавлять и редактировать компании обзвона'),
+    'cold.result': ('cold', 'Записывать результаты обзвона и планировать повторный звонок'),
+    'cold.assign': ('cold', 'Назначать партии обзвона'),
+    'cold.reassign': ('cold', 'Перераспределять назначенные компании'),
+    'cold.promote': ('cold', 'Переводить компании обзвона в контрагенты'),
+    'cold.move': ('cold', 'Массово переносить контрагентов в базу обзвона'),
+    'cold.import': ('cold', 'Импортировать базу обзвона из Excel'),
+    'cold.export': ('cold', 'Экспортировать базу обзвона'),
+    'cold.delete': ('cold', 'Исключать компании из базы обзвона'),
     'leads.view_all': ('leads', 'Видеть заявки всей команды'),
     'leads.assign': ('leads', 'Назначать ответственного и возвращать заявки в очередь'),
     'deals.view_all': ('deals', 'Видеть сделки всей команды'),
@@ -31,7 +44,7 @@ ACTIONS = {
     'contracts.status': ('contracts', 'Изменять статус договоров'),
     'calculation.paid_search': ('calculation', 'Запускать платный поиск тарифов'),
 }
-DEFAULT_ACTIONS = ['deals.export', 'partners.archive', 'contracts.create']
+DEFAULT_ACTIONS = ['cold.result', 'deals.export', 'partners.archive', 'contracts.create']
 COLLECTION_ACCESS = {
     'items': ('cargo',), 'partners': ('partners',), 'deals': ('deals',),
     'calls': ('tasks', 'calendar'), 'notes': ('notes',), 'templates': ('templates',),
@@ -78,6 +91,7 @@ def restricted_collections():
 
 def verify_route_access(path):
     groups = {
+        'cold': ('cold',),
         'leads': ('leads',), 'deals': ('deals',), 'partners': ('partners',),
         'items': ('cargo',), 'calls': ('tasks', 'calendar'),
         'documents': ('documents',), 'contracts': ('contracts',), 'diadoc': ('contracts',),

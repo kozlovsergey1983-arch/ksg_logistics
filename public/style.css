@@ -429,3 +429,24 @@ body.ksg-mobile .mobile-brand::before{
   .task-board{grid-auto-flow:row;grid-auto-columns:auto;overflow:visible}
   .task-lane{min-height:0}
 }
+
+.cold-tabs{margin-bottom:16px}
+.cold-tabs button[aria-pressed=true]{background:#08736f;color:white}
+.cold-filters{display:grid;grid-template-columns:2fr 1fr 1fr;gap:12px;margin-bottom:12px}
+.cold-toolbar,.cold-pager{margin:12px 0}
+.cold-wide{grid-column:1/-1}
+.cold-callback:not([hidden]){display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+.cold-search{display:block;max-width:460px;margin-bottom:12px}
+.partner-pick{display:flex;gap:8px;align-items:center;margin-bottom:8px}
+.cold-tabs button,.cold-pager button{min-height:40px}
+@media(max-width:680px){
+ .cold-filters{grid-template-columns:1fr}
+ .cold-filters select,.cold-search input{width:100%}
+}
+
+.sales-library-results{display:grid;gap:8px;margin-top:12px}
+.sales-template{background:#fff;border:1px solid #dfe5eb;border-radius:8px;padding:12px}
+.sales-template summary{cursor:pointer}
+.sales-template summary small{color:#536575;margin-left:6px}
+.sales-template-text{white-space:pre-wrap;overflow-wrap:anywhere;margin:12px 0}
+.sales-library .cold-tabs{flex-wrap:wrap}

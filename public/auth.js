@@ -3,7 +3,7 @@ const roles={owner:'Главный администратор',admin:'Админ
 let staffAccess=null;
 const staffSectionsByPage={
  'Обзор':['overview'], 'Грузы и перевозчики':['cargo','leads','calculation'],
- 'Сделки':['deals'], 'Контрагенты':['partners'], 'Проверка':['verification'],
+ 'Сделки':['deals'], 'Контрагенты':['partners','cold'], 'База обзвона':['cold'], 'Проверка':['verification'],
  'Задачи и звонки':['tasks'], 'Календарь':['calendar'], 'Документы':['documents'],
  'Договоры':['contracts'], 'Мессенджер':['chat'], 'Заметки':['notes'], 'Шаблоны':['templates'],
 };
@@ -22,7 +22,7 @@ async function signIn(f){const b=f.querySelector('button');b.disabled=true;try{c
 function passwordScreen(required=false){if($('#modal').open)closeModal();authCard(`<h1>${required?'Смени временный пароль':'Смена пароля'}</h1><p>Пароль от 12 символов. После смены войди заново.</p><form onsubmit="changePassword(this);return false"><label>Текущий пароль<input name="old" type="password" autocomplete="current-password" required maxlength="256"></label><label>Новый пароль<input name="password" type="password" autocomplete="new-password" minlength="12" maxlength="256" required></label><label>Повтори новый пароль<input name="confirm" type="password" autocomplete="new-password" minlength="12" maxlength="256" required></label><p id="authError" role="alert"></p><button class="primary">Сохранить пароль</button></form><button onclick="signOut()">Выйти</button>${required?'':'<button onclick="boot()">Отмена</button>'}`)}
 async function changePassword(f){const v=values(f);if(v.password!==v.confirm){showFieldError(f.elements.confirm,'Пароли не совпадают');f.elements.confirm.focus();return}const b=f.querySelector('button');b.disabled=true;try{await api('/password','POST',v);await boot();toast('Пароль изменён. Войди с новым паролем')}catch(e){$('#authError').textContent=e.message;b.disabled=false}}
 function accountBar(){$('#accountBar').innerHTML=`<b>${esc(currentUser.name)}</b> · ${roles[currentUser.role]} <button onclick="passwordScreen()">Пароль</button> <button onclick="signOut()">Выйти</button>`;$('.import').style.display=currentUser.role==='member'?'none':'inline';}
-async function signOut(){try{await api('/logout','POST',{});currentUser=null;resetChat();syncActor='';previousUnread=0;notifiedTasks.clear();documentsCache=[];documentsRevision=0;documentsRequest++;db={items:[],partners:[],deals:[],calls:[],notes:[],templates:[]};selected.clear();page='Обзор';$('#app').innerHTML='';if($('#modal').open)closeModal();await boot()}catch(e){toast(e.message)}}
+async function signOut(){try{await api('/logout','POST',{});currentUser=null;resetColdSession();resetChat();syncActor='';previousUnread=0;notifiedTasks.clear();documentsCache=[];documentsRevision=0;documentsRequest++;db={items:[],partners:[],deals:[],calls:[],notes:[],templates:[]};selected.clear();page='Обзор';$('#app').innerHTML='';if($('#modal').open)closeModal();await boot()}catch(e){toast(e.message)}}
 let workspaceSnapshot = null;
 let workspaceActor = null;
 let workspaceLoad = null;

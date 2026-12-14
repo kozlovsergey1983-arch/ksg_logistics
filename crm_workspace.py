@@ -163,6 +163,9 @@ def task_transitions(q, data, previous, user, active_users, accessible_deals):
     member = user['role'] == 'member'
     own = user['id']
     incoming = {c['id']: c for c in data['calls']}
+    for cid, task in old.items():
+        if (task.get('coldBatchId') or task.get('coldCompanyId')) and cid not in incoming and not member:
+            abort(403, 'Поручение обзвона меняется из базы обзвона')
     if member:
         for cid, task in old.items():
             if task.get('assigneeId') == own:
@@ -176,6 +179,13 @@ def task_transitions(q, data, previous, user, active_users, accessible_deals):
     repeat_parents = {task.get('repeatParent') for task in (*old.values(), *data['calls'])}
     for task in data['calls']:
         prior = old.get(task['id'], {})
+        for key in ('coldBatchId', 'coldCompanyId'):
+            if task.get(key) != prior.get(key):
+                abort(403, 'Связь с обзвоном устанавливает сервер')
+        if prior.get('coldBatchId') or prior.get('coldCompanyId'):
+            if task != prior:
+                abort(403, 'Поручение обзвона меняется из базы обзвона')
+            continue
         if member and not prior:
             if task.get('assigneeId') not in (None, '', own):
                 abort(403, 'Назначать задачи другим сотрудникам может администратор')
