@@ -65,6 +65,55 @@ function bindTaskParts(editor, task){
     }
 }
 
+const deadlineText = ([date, time]) => date ? [date, time].filter(Boolean).join(' · ') : 'Без срока';
+
+function bindDeadlineFields(editor, task){
+    if (!task.id) return;
+    const history=editor.querySelector('[data-deadline-history]');
+    const reason=editor.elements.deadlineReason;
+    let dirty=false;
+    editor.addEventListener('input',()=>{dirty=true;});
+    api('/calls/'+encodeURIComponent(task.id)+'/deadlines').then(report=>{
+        if(!editor.isConnected)return;
+        const changes=report.events;
+        const pending=changes.find(event=>event.status==='pending');
+        const status={pending:'Ожидает согласования',approved:'Согласован',rejected:'Отклонён',applied:'Применён'};
+        history.innerHTML=`${task.deadlineApproval?'<p>Перенос исполнителем требует согласования.</p>':''}<p>Первоначальный срок: <strong>${esc(deadlineText(report.initial))}</strong>
+            · Переносов: ${changes.filter(item=>item.status==='applied'||item.status==='approved').length}</p>
+            ${changes.length?`<ol>${[...changes].reverse().map(item=>`<li>
+            <strong>${esc(deadlineText(item.previous))} → ${esc(deadlineText(item.proposed))}</strong>
+            <small>${esc(item.requestedBy)} · ${esc(new Date(item.created).toLocaleString('ru-RU',{timeZone:'Europe/Moscow'}))}
+            · ${status[item.status]}${item.decidedBy?' · '+esc(item.decidedBy):''}</small>
+            <div>${esc(item.reason)}</div></li>`).join('')}</ol>`:'<p>Переносов пока нет.</p>'}
+            ${pending&&report.canManage?`<div class="actions">
+                <button type="button" class="primary" data-deadline-decision="approved">Согласовать срок</button>
+                <button type="button" data-deadline-decision="rejected">Отклонить перенос</button></div>`:''}`;
+        if(pending){
+            editor.elements.date.readOnly=true;
+            editor.elements.time.readOnly=true;
+            history.closest('details').open=true;
+        }
+        for(const button of history.querySelectorAll('[data-deadline-decision]')){
+            button.onclick=()=>{
+                const current=db.calls.find(item=>item.id===task.id);
+                if(dirty&&!confirm('Принять решение без сохранения правок карточки?'))return;
+                if(current)put('calls',{...current,deadlineDecision:button.dataset.deadlineDecision,deadlineRequestId:pending.id});
+            };
+        }
+        const update=()=>{
+            const changed=editor.elements.date.value!==(task.date||'')||editor.elements.time.value!==(task.time||'');
+            reason.required=Boolean(!pending&&changed&&(task.date||changes.length));
+            reason.closest('label').hidden=!reason.required;
+        };
+        editor.elements.date.addEventListener('change',()=>{
+            if(!editor.elements.date.value)editor.elements.time.value='';
+            update();
+        });
+        editor.elements.time.addEventListener('change',update);
+        update();
+    }).catch(error=>{if(editor.isConnected)history.textContent=error.message;});
+}
+
 async function callForm(id, {kind = '', dealId = '', quick = false, parentTaskId = ''} = {}) {
     const parent = db.calls.find(c => c.id === parentTaskId);
     if (parentTaskId && !parent) return toast('Основная задача недоступна');
@@ -99,7 +148,7 @@ async function callForm(id, {kind = '', dealId = '', quick = false, parentTaskId
     const creator = task.createdBy === actor.id ? actor.name : people.find(([key]) => key === task.createdBy)?.[1] || task.createdByName;
     const main = field('name', 'Что нужно сделать?', task.name, 'text', true) + assignment +
         field('date', 'Срок / дата звонка', task.date, 'date') +
-        field('time', 'Время (Москва)', task.time || (task.date ? '10:00' : ''), 'time') +
+        field('time', 'Время (Москва)', task.time || (!id && task.date ? '10:00' : ''), 'time') +
         (kind === 'Звонок' ? field('phone', 'Телефон', task.phone, 'tel') : '');
     const advanced = select('taskType', 'Тип', taskTypes, taskType(task)) +
         (kind === 'Звонок' ? '' : field('phone', 'Телефон', task.phone, 'tel')) +
@@ -107,6 +156,9 @@ async function callForm(id, {kind = '', dealId = '', quick = false, parentTaskId
         `<label>Приоритет<select name="priority">${options(workTaskPriorities, task.priority || 'normal')}</select></label>
          ${task.done ? '<p>Задача выполнена</p>' : `<label>Статус<select name="workStatus">${options(workTaskStatuses, task.workStatus || 'open')}</select></label>`}
          ${creator ? `<p>Постановщик: ${esc(creator)}</p>` : ''}
+         ${!id || actor.role!=='member' || task.createdBy===actor.id?
+            `<label class="row task-form-wide"><input type="checkbox" name="deadlineApproval" ${task.deadlineApproval?'checked':''}>
+              Согласовывать перенос срока</label>`:''}
          <label>Контрагент<select name="partner">${options([['', 'Без привязки'], ...partners.map(p => [p.id, p.name])], task.partner)}</select></label>
          <label>Сделка<select name="dealId">${options([['', 'Без привязки'], ...availableDeals], task.dealId)}</select></label>
          <label>Повтор<select name="repeat">${options(repeatOptions, task.repeat)}</select></label>
@@ -127,10 +179,17 @@ async function callForm(id, {kind = '', dealId = '', quick = false, parentTaskId
           <small>${esc(taskWorkLabel(child))}${child.date ? ' · ' + esc(child.date) : ''}</small></div>`).join('')}
         <button type="button" data-task-child>Добавить подзадачу</button>
     </fieldset>` : ''}`;
+    const deadlines=id?`<label class="task-form-wide" hidden>Причина переноса
+        <textarea name="deadlineReason" maxlength="500"></textarea></label>
+        <details class="task-form-wide"><summary>История сроков</summary>
+          <div class="task-deadline-history" data-deadline-history>Загрузка…</div>
+        </details>`:'';
     form(id ? 'Изменить задачу' : parentTaskId ? 'Новая подзадача' : kind === 'Звонок' ? 'Запланировать звонок' : 'Новая задача',
-        main + (quick ? `<details class="task-form-wide"><summary>Дополнительные поля</summary><div class="formgrid">${advanced}</div></details>` : advanced) + (quick ? `<details class="task-form-wide"><summary>Чек-лист</summary>${parts}</details>` : parts),
+        main + (quick ? `<details class="task-form-wide"><summary>Дополнительные поля</summary><div class="formgrid">${advanced}</div></details>` : advanced) + (quick ? `<details class="task-form-wide"><summary>Чек-лист</summary>${parts}</details>` : parts) + deadlines,
         `saveCall(this,'${id || ''}','${parentTaskId}')`);
-    bindTaskParts($('#modal form'), task);
+    const editor=$('#modal form');
+    bindTaskParts(editor, task);
+    bindDeadlineFields(editor, task);
 }
 
 function saveCall(form, id, parentTaskId = '') {
@@ -142,7 +201,15 @@ function saveCall(form, id, parentTaskId = '') {
         input.focus();
         return;
     }
-    if (value.date && !value.time) value.time = '10:00';
+    if (value.date && !value.time && value.date!==previous?.date) value.time = '10:00';
+    if (form.elements.deadlineApproval) value.deadlineApproval=form.elements.deadlineApproval.checked;
+    if(previous?.date&&(value.date!==previous.date||value.time!==(previous.time||''))&&!value.deadlineReason.trim()){
+        const input=form.elements.deadlineReason;
+        input.closest('label').hidden=false;
+        showFieldError(input,'Укажи причину переноса срока');
+        input.focus();
+        return;
+    }
     const items = [...form.querySelectorAll('.task-checklist-row')].map(row => ({
         text: row.querySelector('input[type=text]').value.trim(), done: row.querySelector('input[type=checkbox]').checked
     })).filter(item => item.text);

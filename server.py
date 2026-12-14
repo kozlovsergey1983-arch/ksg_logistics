@@ -17,13 +17,14 @@ from pathlib import Path
 from ai_logistics import AI_SCHEMA, register_ai_logistics
 from crm_diadoc import DIADOC_SCHEMA, environment_settings, register_diadoc
 from crm_access import (ACCESS_SCHEMA, ACTIONS, SECTIONS, action_allowed, employee_access,
-                        require_action, restricted_collections, section_allowed, verify_route_access)
+                        require_action, require_section, restricted_collections, section_allowed, verify_route_access)
 from crm_leads import LEAD_PATH, LEAD_SCHEMA, register_leads
 from crm_deals import FINAL_STAGES, publish_search_cargo, register_deal_reports, update_deals, visible_deals
 from crm_deal_reminders import DEAL_REMINDER_SCHEMA, idle_deals, start_deal_activity, track_deal_changes
 from crm_contracts import CONTRACT_SCHEMA, register_contracts
 from crm_chat import CHAT_SCHEMA, register_chat
 from crm_push import PUSH_SCHEMA, register_push
+from crm_task_deadlines import DEADLINE_SCHEMA, can_manage_deadline, deadline_history
 from crm_workspace import in_call_queue, normalize_partners, partner_transitions, repeat_task, task_transitions, validate_partner
 from excel_import import read_contacts, merge_contacts
 
@@ -54,7 +55,7 @@ SCHEMA = [
     'CREATE TABLE IF NOT EXISTS workspace (id INTEGER PRIMARY KEY, revision INTEGER NOT NULL, data TEXT NOT NULL)',
     'CREATE TABLE IF NOT EXISTS audit (id TEXT PRIMARY KEY, created BIGINT NOT NULL, actor TEXT NOT NULL, action TEXT NOT NULL, target TEXT NOT NULL)',
     'CREATE TABLE IF NOT EXISTS attempts (login TEXT PRIMARY KEY, count INTEGER NOT NULL, reset BIGINT NOT NULL)',
-] + DOCUMENT_SCHEMA + ROUTE_SCHEMA + CHAT_SCHEMA + PUSH_SCHEMA + CONTRACT_SCHEMA + DIADOC_SCHEMA + DEAL_REMINDER_SCHEMA
+] + DOCUMENT_SCHEMA + ROUTE_SCHEMA + CHAT_SCHEMA + PUSH_SCHEMA + CONTRACT_SCHEMA + DIADOC_SCHEMA + DEAL_REMINDER_SCHEMA + DEADLINE_SCHEMA
 
 
 def create_app(config=None):
@@ -406,6 +407,16 @@ def create_app(config=None):
             data[name] = []
         return jsonify(revision=row['revision'], data=data)
 
+    @app.get('/api/calls/<task_id>/deadlines')
+    def task_deadlines(task_id):
+        require_section('tasks', 'calendar')
+        with db() as q:
+            workspace = json.loads(q('SELECT data FROM workspace WHERE id=1').fetchone()['data'])
+            task = next((row for row in workspace['calls'] if row['id'] == task_id), None)
+            if task is None or (g.user['role'] == 'member' and task.get('assigneeId') != g.user['id']):
+                abort(404, 'Задача недоступна')
+            return jsonify(**deadline_history(q, task), canManage=can_manage_deadline(task, g.user))
+
     @app.get('/api/deals/reminders')
     def deal_reminders():
         with db() as q:
@@ -569,7 +580,7 @@ def create_app(config=None):
                 data['deals'] = update_deals(data['deals'], previous_data['deals'], g.user, active_users)
                 publish_search_cargo(data, previous_data, g.user)
             if 'calls' not in hidden:
-                task_transitions(data, previous_data, g.user, active_users,
+                task_transitions(q, data, previous_data, g.user, active_users,
                                  {deal['id'] for deal in visible_deals(data['deals'], g.user)})
             validate_state(data)
             result = q('UPDATE workspace SET data=?,revision=revision+1 WHERE id=1 AND revision=?',

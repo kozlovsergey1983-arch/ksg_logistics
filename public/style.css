@@ -400,3 +400,7 @@ body.ksg-mobile .mobile-brand::before{
 .task-checklist-row{display:grid;grid-template-columns:auto minmax(0,1fr) auto;align-items:center;gap:8px;margin-bottom:8px}
 .task-checklist-row input[type=checkbox]{width:auto;margin:0}
 .task-checklist-row input[type=text]{min-width:0;margin:0}
+
+.task-deadline-history ol{padding-inline-start:20px}
+.task-deadline-history li{margin-block:10px;overflow-wrap:anywhere}
+.task-deadline-history small{display:block;color:#546472}

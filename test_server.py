@@ -111,6 +111,53 @@ class CRMTest(unittest.TestCase):
         own['data']['calls'][0]['checklist'] = '[{"text":"Договор","done":"да"}]'
         self.assertEqual(self.write(worker, own).status_code, 400)
 
+    def test_deadline_history_and_approval_preserve_the_active_deadline(self):
+        worker, worker_id = self.ready_member()
+        state = self.owner.get('/api/state').json
+        state['data']['calls'].append(dict(id='deadline-task', name='Проверить перевозчика',
+            assigneeId=worker_id, date='2026-12-16', time='12:00', deadlineApproval=True))
+        self.assertEqual(self.write(self.owner, state).status_code, 200)
+        path = '/api/calls/deadline-task/deadlines'
+        worker_state = worker.get('/api/state').json
+        task = next(item for item in worker_state['data']['calls'] if item['id'] == 'deadline-task')
+        task['date'] = '2026-12-17'
+        self.assertEqual(self.write(worker, worker_state).status_code, 400)
+        task['deadlineReason'] = 'Перевозчик готовит документы'
+        pending_state = self.write(worker, worker_state)
+        self.assertEqual(pending_state.status_code, 200, pending_state.json)
+        report = worker.get(path).json
+        self.assertEqual(report['initial'], ['2026-12-16', '12:00'])
+        request_id = report['events'][0]['id']
+        self.assertEqual(report['events'][0]['status'], 'pending')
+        worker_state = pending_state.json
+        task = next(item for item in worker_state['data']['calls'] if item['id'] == 'deadline-task')
+        self.assertEqual(task['date'], '2026-12-16')
+        task.update(deadlineDecision='approved', deadlineRequestId=request_id)
+        self.assertEqual(self.write(worker, worker_state).status_code, 403)
+
+        owner_state = self.owner.get('/api/state').json
+        task = next(item for item in owner_state['data']['calls'] if item['id'] == 'deadline-task')
+        task.update(deadlineDecision='rejected', deadlineRequestId='stale-request')
+        self.assertEqual(self.write(self.owner, owner_state).status_code, 409)
+        task['deadlineRequestId'] = request_id
+        self.assertEqual(self.write(self.owner, owner_state).status_code, 200)
+        self.assertEqual(worker.get(path).json['events'][0]['status'], 'rejected')
+
+        worker_state = worker.get('/api/state').json
+        task = next(item for item in worker_state['data']['calls'] if item['id'] == 'deadline-task')
+        task.update(date='2026-12-18', deadlineReason='Подтвердили новый срок')
+        self.assertEqual(self.write(worker, worker_state).status_code, 200)
+        request_id = worker.get(path).json['events'][-1]['id']
+        owner_state = self.owner.get('/api/state').json
+        task = next(item for item in owner_state['data']['calls'] if item['id'] == 'deadline-task')
+        task.update(deadlineDecision='approved', deadlineRequestId=request_id)
+        result = self.write(self.owner, owner_state)
+        self.assertEqual(result.status_code, 200, result.json)
+        task = next(item for item in result.json['data']['calls'] if item['id'] == 'deadline-task')
+        self.assertEqual(task['date'], '2026-12-18')
+        self.assertNotIn('deadlineReason', task)
+        self.assertEqual([event['status'] for event in worker.get(path).json['events']], ['rejected', 'approved'])
+
     def test_deal_report_and_visibility(self):
         import io
         from openpyxl import load_workbook

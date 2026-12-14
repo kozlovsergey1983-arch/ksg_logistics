@@ -8,6 +8,8 @@ from zoneinfo import ZoneInfo
 
 from flask import abort
 
+from crm_task_deadlines import apply_deadline_change
+
 MOSCOW = ZoneInfo('Europe/Moscow')
 REPEAT = {'daily': 1, 'weekly': 7}
 
@@ -110,7 +112,7 @@ def validate_task_parts(task, prior, tasks, user):
             abort(403, 'Создавать подзадачи можно только в своих задачах')
 
 
-def task_transitions(data, previous, user, active_users, accessible_deals):
+def task_transitions(q, data, previous, user, active_users, accessible_deals):
     old = {c['id']: c for c in previous['calls']}
     member = user['role'] == 'member'
     own = user['id']
@@ -156,6 +158,8 @@ def task_transitions(data, previous, user, active_users, accessible_deals):
         if task.get('priority', '') not in ('', 'normal', 'high'):
             abort(400, 'Неизвестный приоритет задачи')
         validate_task_parts(task, prior, tasks, user)
+        validate_schedule(task, prior)
+        apply_deadline_change(q, task, prior, user)
         validate_schedule(task, prior)
         next_task = repeat_task(task, prior, repeat_parents)
         if next_task and task.get('partner') not in archived and not task.get('deletionRequested'):
