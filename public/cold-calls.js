@@ -305,6 +305,7 @@ async function movePartnersToCold(){
  try{
   const result=await api('/cold/move','POST',{ids:[...partnerSelected]});
   partnerSelected.clear();await loadState();render();
-  toast(`Перенесено: ${result.moved.length}. Пропущено: ${result.skipped.length}`);
+  if(result.skipped.length)showPartnerMoveDetails(result);
+  else toast('Перенесено: '+result.moved.length);
  }catch(error){toast(error.message)}
 }

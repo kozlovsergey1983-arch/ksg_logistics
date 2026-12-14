@@ -274,6 +274,34 @@ class CRMTest(unittest.TestCase):
         self.assertEqual(len(stored),len(initial['templates']))
         self.assertEqual(next(card['name'] for card in stored if card['id']==changed['id']),changed['name'])
 
+    def test_partner_related_records_and_move_reasons(self):
+        import io
+        worker, worker_id = self.ready_member()
+        state = self.owner.get('/api/state').json
+        state['data']['partners'].append(dict(id='linked-company',name='Проверка связей'))
+        state['data']['items'].append(dict(id='linked-cargo',kind='cargo',name='Груз',partnerId='linked-company',
+                                          **{'from':'Москва','to':'Казань'}))
+        state['data']['deals'].append(dict(id='linked-deal',name='Сделка',status='Новая',partnerId='linked-company'))
+        result = self.write(self.owner,state)
+        self.assertEqual(result.status_code,200,result.json)
+        path='/api/partners/linked-company/related'
+        upload=self.upload(self.owner,'/api/documents',dict(revision='0',file=(io.BytesIO(b'Act'),'act.txt')))
+        self.assertEqual(upload.status_code,201,upload.json)
+        payload=dict(document=upload.json['id'])
+        self.assertEqual(self.post(worker,path+'/documents',payload).status_code,403)
+        self.assertEqual(self.post(self.owner,path+'/documents',payload).status_code,200)
+        self.assertEqual(self.post(self.owner,path+'/documents',payload).status_code,200)
+        records=self.owner.get(path).json['records']
+        self.assertEqual({row['kind'] for row in records},{'cargo','deal','document'})
+        self.assertEqual(len(records),3)
+        self.assertEqual({row['kind'] for row in records if row['blocks']},{'cargo','deal'})
+        self.assertTrue(worker.get(path).json['restricted'])
+        self.assertNotIn('deal',{row['kind'] for row in worker.get(path).json['records']})
+        moved=self.post(self.owner,'/api/cold/move',dict(ids=['linked-company'])).json
+        self.assertEqual(moved['moved'],[])
+        self.assertEqual({row['kind'] for row in moved['details'][0]['records']},{'cargo','deal'})
+        self.assertEqual(self.app.test_client().get(path).status_code,401)
+
     def test_quick_task_without_deadline_and_deal_scope(self):
         worker, worker_id = self.ready_member()
         state = self.owner.get('/api/state').json
