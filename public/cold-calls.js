@@ -64,7 +64,7 @@ function renderColdCalls(root) {
  loadColdList();
 }
 function coldTurnPage(next) {coldPage=next;loadColdList()}
-async function loadColdList() {
+async function loadColdList({retry=true}={}) {
  const panel=$('#coldList');
  if(!panel)return;
  const seq=++coldRequest;
@@ -93,7 +93,21 @@ async function loadColdList() {
    box.onchange=()=>{if(box.checked)coldSelected.add(box.dataset.coldSelect);else coldSelected.delete(box.dataset.coldSelect);coldSelectionLabel()};
   }
   coldSelectionLabel();
- }catch(error){if(seq===coldRequest&&panel.isConnected)panel.textContent=error.message}
+ }catch(error){
+  if(seq!==coldRequest||!panel.isConnected)return;
+  const networkError=error instanceof TypeError;
+  if(retry&&networkError){
+   await new Promise(resolve=>setTimeout(resolve,750));
+   if(seq===coldRequest&&panel.isConnected)await loadColdList({retry:false});
+   return;
+  }
+  const message=networkError?'Не удалось подключиться к CRM. Попробуй загрузить список ещё раз.':error.message;
+  panel.innerHTML=`<p role="alert">${esc(message)}</p><button type="button" data-cold-retry>Повторить загрузку</button>`;
+  panel.querySelector('[data-cold-retry]').onclick=()=>{
+   panel.textContent='Загрузка…';
+   loadColdList();
+  };
+ }
 }
 function coldSelectionLabel() {
  const button=$('[data-cold-picked]');
