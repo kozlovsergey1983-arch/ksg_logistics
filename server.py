@@ -913,7 +913,8 @@ def create_app(config=None):
                       f"Добавлено: {result['added']}; пропущено: {result['skipped']}")
         return jsonify(**result, revision=revision)
 
-    register_cold_calls(app, db, audit, validate_state)
+    register_cold_calls(app, db, audit, validate_state,
+                        lambda inn: dadata_suggestions(inn, 'findById/party', 'cold_registry_at'))
     register_partner_links(app, db, audit)
     register_telephony(app, db, admin, audit)
     register_sales_templates(app, db, audit)

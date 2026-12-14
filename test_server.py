@@ -136,6 +136,43 @@ class CRMTest(unittest.TestCase):
         restricted = worker.get(path, query_string={'snapshot': own['snapshot']}).json
         self.assertEqual((restricted['taskCount'], restricted['due'], restricted['reminders']), (0, [], []))
 
+    def verify_cold_company(self, cid, inn, status='ACTIVE'):
+        import io
+        from unittest.mock import patch
+
+        body = json.dumps({'suggestions':[{'data':{'inn':inn,'state':{'status':status}}}]}).encode()
+        with patch.dict(os.environ, {'DADATA_API_KEY':'test-key'}):
+            with patch('urllib.request.urlopen', return_value=io.BytesIO(body)):
+                return self.post(self.owner,'/api/cold/company/'+cid+'/verify',{})
+
+    def test_cold_registry_blocks_unverified_and_bankrupt_calls(self):
+        from datetime import datetime, timedelta
+        from crm_workspace import MOSCOW
+
+        worker, worker_id = self.ready_member()
+        company = self.post(self.owner,'/api/cold/companies',
+                            dict(name='Проверка',phone='+79998887766',inn='1234567890')).json
+        cid = company['id']
+        path = '/api/cold/company/'+cid
+        self.assertEqual(self.post(self.owner,path+'/dial',{}).status_code,409)
+        self.assertEqual(self.owner.get('/api/cold/companies').json['assignable'],0)
+        self.assertEqual(self.verify_cold_company(cid,'1234567890').status_code,200)
+        self.assertEqual(self.post(self.owner,path+'/dial',{}).json['number'],'+79998887766')
+        day = (datetime.now(MOSCOW).date()+timedelta(days=1)).isoformat()
+        batch = self.post(self.owner,'/api/cold/batches',dict(ids=[cid],assignee=worker_id,date=day,time='15:00'))
+        self.assertEqual(batch.status_code,200,batch.json)
+        # A fresh session models a later recheck after the request rate limit.
+        self.login(self.owner,'admin','owner-changed-test-password')
+        self.assertEqual(self.verify_cold_company(cid,'1234567890','BANKRUPT').json['status'],'Банкротство')
+        self.assertEqual(self.post(self.owner,path+'/dial',{}).status_code,409)
+        self.assertEqual(self.owner.get('/api/cold/companies').json['assignable'],0)
+        card = self.owner.get(path).json['company']
+        self.assertEqual(self.post(self.owner,'/api/cold/companies/'+cid,
+            dict(version=card['version'],inn='0987654321'),'PATCH').status_code,200)
+        self.assertEqual(self.owner.get(path).json['company']['registryStatus'],'')
+        self.assertEqual(self.post(self.owner,path+'/dial',{}).status_code,409)
+        self.assertEqual(worker.get('/api/cold/batches/'+batch.json['batchId']).json['blocked'],1)
+
     def test_cold_call_batch_mobile_callback_and_conversion(self):
         from datetime import datetime, timedelta
         from crm_workspace import MOSCOW
@@ -155,6 +192,7 @@ class CRMTest(unittest.TestCase):
         self.assertEqual(self.post(worker,'/api/cold/companies',company_data).status_code,403)
         self.assertEqual(self.post(worker,'/api/cold/batches',{}).status_code,403)
 
+        self.assertEqual(self.verify_cold_company(cid,company_data['inn']).status_code,200)
         selection = self.owner.get('/api/cold/companies').json['selection']
         assignment = dict(filters={}, selection=selection, assignee=worker_id, date=tomorrow, time='14:00')
         batch = self.post(self.owner, '/api/cold/batches', assignment)
@@ -232,9 +270,10 @@ class CRMTest(unittest.TestCase):
 
         worker, worker_id = self.ready_member()
         tomorrow = (datetime.now(MOSCOW).date()+timedelta(days=1)).isoformat()
-        result = self.post(self.owner,'/api/cold/companies',dict(name='Стоп-звонок',phone='+79998887766'))
+        result = self.post(self.owner,'/api/cold/companies',dict(name='Стоп-звонок',phone='+79998887766',inn='1234567890'))
         cid = result.json['id']
         path = '/api/cold/company/'+cid
+        self.assertEqual(self.verify_cold_company(cid,'1234567890').status_code,200)
         for status in ('no_contact','contacted','callback','do_not_call'):
             version = self.owner.get(path).json['company']['version']
             saved = self.post(self.owner,path+'/result',dict(status=status,version=version,date=tomorrow,time='15:00'))
