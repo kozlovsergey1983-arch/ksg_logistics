@@ -65,6 +65,38 @@ class CRMTest(unittest.TestCase):
         restarted=create_app(self.config).test_client()
         self.login(restarted,'admin','owner-changed-test-password')
         self.assertEqual(restarted.get('/api/state').json['revision'],1)
+    def test_conditional_workspace_sync_respects_revision_and_access(self):
+        path = '/api/state'
+        worker, worker_id = self.ready_member()
+        initial = self.owner.get(path + '?snapshot=').json
+        hint = {'snapshot': initial['snapshot']}
+        self.assertEqual(self.owner.get(path, query_string=hint).json,
+                         dict(revision=initial['revision'], unchanged=True))
+        self.assertIn('data', worker.get(path, query_string=hint).json)
+        self.assertEqual(self.app.test_client().get(path, query_string=hint).status_code, 401)
+
+        initial['data']['items'].append(dict(id='cargo', kind='cargo', name='Проверка', **{'from': 'Москва', 'to': 'Тула'}))
+        self.assertEqual(self.write(self.owner, initial).status_code, 200)
+        updated = self.owner.get(path, query_string=hint).json
+        self.assertEqual(updated['revision'], initial['revision'] + 1)
+        self.assertEqual(updated['data']['items'][0]['id'], 'cargo')
+        self.assertEqual(self.owner.get(path).json, dict(revision=updated['revision'], data=updated['data']))
+        self.assertEqual(self.write(self.owner, initial).status_code, 409)
+
+        visible = worker.get(path + '?snapshot=').json
+        self.assertEqual(visible['data']['items'][0]['id'], 'cargo')
+        mobile = self.app.test_client()
+        self.login(mobile, 'mobile:worker', 'worker-changed-test-password')
+        self.assertEqual(mobile.get(path, query_string={'snapshot': visible['snapshot']}).json['data']['items'], [])
+
+        access_path = '/api/users/' + worker_id + '/access'
+        self.assertEqual(self.post(self.owner, access_path, dict(sections=['tasks'], actions=[], revision=0), 'PUT').status_code, 200)
+        self.login(worker, 'worker', 'worker-changed-test-password')
+        restricted = worker.get(path, query_string={'snapshot': visible['snapshot']}).json
+        self.assertEqual(restricted['revision'], visible['revision'])
+        self.assertEqual(restricted['data']['items'], [])
+        self.assertNotEqual(restricted['snapshot'], visible['snapshot'])
+
     def test_quick_task_without_deadline_and_deal_scope(self):
         worker, worker_id = self.ready_member()
         state = self.owner.get('/api/state').json

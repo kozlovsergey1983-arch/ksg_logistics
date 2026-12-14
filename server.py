@@ -398,8 +398,26 @@ def create_app(config=None):
 
     @app.get('/api/state')
     def state():
+        hidden = restricted_collections()
+        scope = None
+        known_revision = ''
+        if 'snapshot' in request.args:
+            access = getattr(g, 'staff_access', None)
+            scope = hashlib.sha256(json.dumps([
+                g.user['id'], g.user['role'], bool(session.get('mobile_member')), access
+            ], sort_keys=True).encode()).hexdigest()
+            known_scope, _, revision_hint = request.args['snapshot'].partition(':')
+            if known_scope == scope and len(revision_hint) <= 20:
+                known_revision = revision_hint
         with db() as q:
-            row = q('SELECT revision,data FROM workspace WHERE id=1').fetchone()
+            if known_revision:
+                row = q("""SELECT revision, CASE WHEN CAST(revision AS TEXT) = ?
+                           THEN NULL ELSE data END AS data FROM workspace WHERE id=1""",
+                        (known_revision,)).fetchone()
+            else:
+                row = q('SELECT revision,data FROM workspace WHERE id=1').fetchone()
+        if row['data'] is None:
+            return jsonify(revision=row['revision'], unchanged=True)
         data = normalize_partners(json.loads(row['data']))
         if session.get('mobile_member'):
             archived = {p['id'] for p in data['partners'] if p.get('archived')}
@@ -409,9 +427,12 @@ def create_app(config=None):
         elif g.user['role'] == 'member':
             data['calls'] = [c for c in data['calls'] if c.get('assigneeId') == g.user['id']]
             data['deals'] = visible_deals(data['deals'], g.user)
-        for name in restricted_collections():
+        for name in hidden:
             data[name] = []
-        return jsonify(revision=row['revision'], data=data)
+        result = dict(revision=row['revision'], data=data)
+        if scope is not None:
+            result['snapshot'] = f"{scope}:{row['revision']}"
+        return jsonify(result)
 
     @app.get('/api/calls/<task_id>/deadlines')
     def task_deadlines(task_id):

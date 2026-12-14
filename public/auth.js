@@ -23,16 +23,23 @@ function passwordScreen(required=false){if($('#modal').open)closeModal();authCar
 async function changePassword(f){const v=values(f);if(v.password!==v.confirm){showFieldError(f.elements.confirm,'Пароли не совпадают');f.elements.confirm.focus();return}const b=f.querySelector('button');b.disabled=true;try{await api('/password','POST',v);await boot();toast('Пароль изменён. Войди с новым паролем')}catch(e){$('#authError').textContent=e.message;b.disabled=false}}
 function accountBar(){$('#accountBar').innerHTML=`<b>${esc(currentUser.name)}</b> · ${roles[currentUser.role]} <button onclick="passwordScreen()">Пароль</button> <button onclick="signOut()">Выйти</button>`;$('.import').style.display=currentUser.role==='member'?'none':'inline';}
 async function signOut(){try{await api('/logout','POST',{});currentUser=null;resetChat();syncActor='';previousUnread=0;notifiedTasks.clear();documentsCache=[];documentsRevision=0;documentsRequest++;db={items:[],partners:[],deals:[],calls:[],notes:[],templates:[]};selected.clear();page='Обзор';$('#app').innerHTML='';if($('#modal').open)closeModal();await boot()}catch(e){toast(e.message)}}
-async function loadState(){
+let workspaceSnapshot = null;
+let workspacePolling = false;
+async function loadState({conditional = false} = {}){
  const actor=currentUser;
  const baseline=revision;
- const r=await api('/state');
- if(currentUser?.id!==actor?.id||(revision!==baseline&&r.revision<revision))return;
- db=r.data;
- revision=r.revision;
+ const snapshot=conditional&&workspaceSnapshot?.actor===actor&&workspaceSnapshot.revision===baseline?workspaceSnapshot.key:'';
+ const r=await api('/state?snapshot='+encodeURIComponent(snapshot));
+ if(currentUser!==actor||(revision!==baseline&&r.revision<revision))return false;
+ if(!r.unchanged){
+  db=r.data;
+  revision=r.revision;
+  workspaceSnapshot={actor,revision,key:r.snapshot||''};
+ }
  $('#syncStatus').textContent='Общая база · версия '+revision+' · '+new Date().toLocaleTimeString('ru-RU',{timeZone:'Europe/Moscow'});
+ return !r.unchanged;
 }
-async function refreshWorkspace(){if(busy)return;try{await loadState();if(page==='Пользователи')await usersPage();else render();toast('Данные обновлены')}catch(e){toast(e.message)}}
+async function refreshWorkspace(){if(busy)return;try{await loadState({conditional:true});if(page==='Пользователи')await usersPage();else render();toast('Данные обновлены')}catch(e){toast(e.message)}}
 async function persist(candidate){if(busy){toast('Дождись сохранения предыдущего изменения');return false}busy=true;document.body.classList.add('saving');$('#syncStatus').textContent='Сохранение…';try{const r=await api('/state','PUT',{data:candidate,revision});db=r.data||candidate;revision=r.revision;$('#syncStatus').textContent='Сохранено в общей базе · версия '+revision;return true}catch(e){$('#syncStatus').textContent='Не сохранено';if(e.status===409){await loadState();alert('Другой сотрудник уже изменил базу. Твоё изменение НЕ записано. Проверь обновлённые данные, затем повтори изменение. В открытой форме текст сохранён.')}else toast(e.message);return false}finally{busy=false;document.body.classList.remove('saving')}}
 async function usersPage(){if(currentUser?.role!=='owner')return;page='Пользователи';render();try{const [r,a]=await Promise.all([api('/users'),api('/audit')]);usersCache=r.users;$('#app').innerHTML=heading('Пользователи и доступ','Все активные сотрудники работают с общей базой. Управление доступом — у администраторов.',addbtn('Добавить пользователя','userForm()'))+`<section class="panel"><div class="tablewrap"><table><thead><tr><th>ИМЯ / ЛОГИН</th><th>РОЛЬ</th><th>СТАТУС</th><th></th></tr></thead><tbody>${r.users.map(u=>`<tr><td><strong>${esc(u.name)}</strong><small>${esc(u.login)}</small></td><td>${roles[u.role]}</td><td><span class="badge ${u.active?'':'gray'}">${u.active?'Активен':'Отключён'}</span>${u.must_change?'<small>Нужна смена пароля</small>':''}</td><td>${u.role!=='owner'&&u.id!==currentUser.id&&(currentUser.role==='owner'||u.role==='member')?`<button onclick="userForm('${u.id}')">Управлять</button>`:'—'}</td></tr>`).join('')}</tbody></table></div></section><section class="panel"><h2>Журнал действий</h2><p>Последние 200 событий: входы, изменения базы и доступа.</p>${a.events.map(e=>`<div class="row"><span>${esc(e.actor)} · ${esc(e.action)} ${esc(e.target)}</span><small>${new Date(e.created*1000).toLocaleString('ru-RU',{timeZone:'Europe/Moscow'})}</small></div>`).join('')||'<p>Пока пусто</p>'}</section>`}catch(e){toast(e.message)}}
 function userForm(id){const u=usersCache.find(x=>x.id===id);const roleOptions=currentUser.role==='owner'?['member','admin']:['member'];show(`<h2>${u?'Управление пользователем':'Новый пользователь'}</h2><form></form>`);
@@ -102,7 +109,16 @@ async function staffPermissionsForm(user){
   };
  }catch(error){toast(error.message)}
 }
-setInterval(async()=>{if(!currentUser||currentUser.must_change||busy||partnerWorkBusy||$('#modal').open||page==='Пользователи'||['INPUT','TEXTAREA','SELECT'].includes(document.activeElement.tagName))return;try{if(page==='Документы'){await loadDocuments();return}const old=revision;await loadState();if(old!==revision)render()}catch{ /* Keep current data; saving will report connection failures. */ }},30000);
+setInterval(async()=>{
+ if(document.hidden||workspacePolling||!currentUser||currentUser.must_change||busy||partnerWorkBusy||
+    $('#modal').open||page==='Пользователи'||['INPUT','TEXTAREA','SELECT'].includes(document.activeElement.tagName))return;
+ workspacePolling=true;
+ try{
+  if(page==='Документы'){await loadDocuments();return}
+  if(await loadState({conditional:true})&&!busy&&!$('#modal').open)render();
+ }catch{ /* Keep current data; saving will report connection failures. */ }
+ finally{workspacePolling=false}
+},30000);
 boot();
 
 
