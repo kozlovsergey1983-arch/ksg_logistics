@@ -192,17 +192,19 @@ class CRMTest(unittest.TestCase):
         from openpyxl import Workbook
 
         state = self.owner.get('/api/state').json
-        state['data']['partners'].append(dict(id='old-cold',name='Из старой базы',phone='+79998887766'))
+        state['data']['partners'].append(dict(id='old-cold',name='Из старой базы',phone='+79998887766',industry='Стройматериалы',contact='Иван'))
         state['data']['notes'].append(dict(id='old-call',partner='old-cold',date='2026-12-10',text='Первичный звонок'))
         self.assertEqual(self.write(self.owner,state).status_code,200)
         result = self.post(self.owner,'/api/cold/move',dict(ids=['old-cold']))
         self.assertEqual(result.json['moved'],['old-cold'])
         self.assertEqual(self.owner.get('/api/cold/company/old-cold').json['history'][0]['text'],'Первичный звонок')
+        moved = self.owner.get('/api/cold/companies').json['companies'][0]
+        self.assertEqual((moved['industry'],moved['contact']),('Стройматериалы','Иван'))
         book = Workbook()
         sheet = book.active
-        sheet.append(['Компания','Телефон'])
+        sheet.append(['Компания','Телефон','Отрасль','Контактное лицо'])
         for index in range(43):
-            sheet.append([f'Тест {index:02d}', f'+790000000{index:02d}'])
+            sheet.append([f'Тест {index:02d}', f'+790000000{index:02d}','Упаковка','Анна'])
         sheet.append(['Совпадение','89998887766'])
         sheet.append(['Без телефона',''])
         def upload_cold(commit):
@@ -220,6 +222,9 @@ class CRMTest(unittest.TestCase):
         self.assertEqual(len(self.owner.get('/api/cold/companies').json['companies']),40)
         self.assertEqual(len(self.owner.get('/api/cold/companies?page=2').json['companies']),4)
         self.assertEqual(self.owner.get('/api/cold/companies',query_string={'q':'Тест 42'}).json['total'],1)
+        matched = self.owner.get('/api/cold/companies',query_string={'q':'Упаковка'}).json
+        self.assertEqual(matched['total'],43)
+        self.assertEqual(matched['companies'][0]['contact'],'Анна')
 
     def test_do_not_call_cancels_callback_and_excludes_assignment(self):
         from datetime import datetime, timedelta
