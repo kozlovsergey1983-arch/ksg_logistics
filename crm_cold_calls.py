@@ -36,7 +36,8 @@ COLD_SCHEMA = [
 ]
 STATUS = {
     'new': 'Не звонили', 'callback': 'Перезвонить', 'interest': 'Есть интерес',
-    'unreachable': 'Не дозвонились', 'refused': 'Отказ',
+    'unreachable': 'Не дозвонились', 'no_contact': 'Не вышли на ответственного',
+    'contacted': 'Контакт установлен', 'refused': 'Отказ', 'do_not_call': 'Не звонить',
 }
 PAGE_SIZE = 40
 
@@ -200,7 +201,8 @@ def register_cold_calls(app, db, audit, validate):
             people = ({u['id']: u['name'] for u in q('SELECT id,name FROM users').fetchall()}
                       if action_allowed('cold.view_all') else {g.user['id']: g.user['name']})
         return jsonify(companies=rows[start:start+PAGE_SIZE], total=len(rows), page=page, people=people,
-                       selection=selection_key(rows))
+                       selection=selection_key([row for row in rows if row['status'] != 'do_not_call']),
+                       assignable=sum(row['status'] != 'do_not_call' for row in rows))
 
     @app.post('/api/cold/companies')
     @app.patch('/api/cold/companies/<cid>')
@@ -276,7 +278,7 @@ def register_cold_calls(app, db, audit, validate):
                 if not {'cold','tasks'}.issubset(policy['sections']) or 'cold.result' not in policy['actions']:
                     abort(400, 'У сотрудника нет доступа к обзвону и задачам')
             if filters is not None:
-                rows = list_companies(q, filters)
+                rows = [row for row in list_companies(q, filters) if row['status'] != 'do_not_call']
                 if count is None and selection_key(rows) != value.get('selection'):
                     abort(409, 'Список изменился. Обнови фильтр и проверь выбор')
                 if count is not None:
@@ -289,7 +291,7 @@ def register_cold_calls(app, db, audit, validate):
             bid = identifier()
             for cid in ids:
                 row = require_company(q, cid)
-                if row['status'] in ('promoted','removed') or (row['assignee'] and value.get('reassign') is not True):
+                if row['status'] in ('promoted','removed','do_not_call') or (row['assignee'] and value.get('reassign') is not True):
                     abort(409, 'Часть компаний уже назначена или перенесена. Обнови список')
                 if row['assignee']:
                     require_action('cold.reassign')
@@ -334,14 +336,17 @@ def register_cold_calls(app, db, audit, validate):
             lock(q)
             row = require_company(q, cid)
             actor = g.user['id']
-            if row['version'] != value.get('version') or row['status'] == 'promoted':
+            if row['version'] != value.get('version') or row['status'] in ('promoted','do_not_call'):
                 abort(409, 'Карточка изменилась. Открой результат звонка заново')
             if row['assignee'] and row['assignee'] != actor:
                 abort(403, 'Результат записывает ответственный сотрудник')
             revision, data = workspace(q)
             for task in data['calls']:
                 if task.get('coldCompanyId') == cid and not task.get('done'):
-                    task['done'] = True
+                    if status == 'do_not_call':
+                        task['workStatus'] = 'cancelled'
+                    else:
+                        task['done'] = True
             if status == 'callback':
                 require_section('tasks')
                 data['calls'].append(new_task(g.user, actor, day, hour, 'Повторный звонок · база обзвона',
@@ -385,6 +390,8 @@ def register_cold_calls(app, db, audit, validate):
                 if assignee:
                     company.update(workById=row['assignee'],workBy=assignee['name'],
                                    workAt=str(int(datetime.now(timezone.utc).timestamp())))
+            if row['status'] == 'do_not_call':
+                company['doNotCall'] = True
             data['partners'].append(company)
             old_deals = list(data['deals'])
             deal_id = None
@@ -398,7 +405,10 @@ def register_cold_calls(app, db, audit, validate):
             finish_batch_items(q, data, cid, 'done')
             for task in data['calls']:
                 if task.get('coldCompanyId') == cid and not task.get('done'):
-                    task['done'] = True
+                    if row['status'] == 'do_not_call':
+                        task['workStatus'] = 'cancelled'
+                    else:
+                        task['done'] = True
             q("UPDATE cold_companies SET status='promoted',next_at='',version=version+1 WHERE id=?", (cid,))
             for entry in q('SELECT id,created,text FROM cold_notes WHERE company_id=? ORDER BY created,id', (cid,)).fetchall():
                 data['notes'].insert(0, dict(id=entry['id'], partner=cid,date=entry['created'],text=entry['text']))
@@ -434,7 +444,8 @@ def register_cold_calls(app, db, audit, validate):
                 q("""INSERT INTO cold_companies VALUES (?,?,?,?,?,0)
                      ON CONFLICT(id) DO UPDATE SET data=excluded.data,assignee=excluded.assignee,
                      status=excluded.status,next_at='',version=cold_companies.version+1""",
-                  (cid,encode(company),company.get('workById') or '', 'new',''))
+                  (cid,encode(company),company.get('workById') or '',
+                   'do_not_call' if company.get('doNotCall') else 'new',''))
                 moved.append(cid)
             if moved:
                 selected = set(moved)

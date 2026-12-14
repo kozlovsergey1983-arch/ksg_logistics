@@ -221,6 +221,54 @@ class CRMTest(unittest.TestCase):
         self.assertEqual(len(self.owner.get('/api/cold/companies?page=2').json['companies']),4)
         self.assertEqual(self.owner.get('/api/cold/companies',query_string={'q':'Тест 42'}).json['total'],1)
 
+    def test_do_not_call_cancels_callback_and_excludes_assignment(self):
+        from datetime import datetime, timedelta
+        from crm_workspace import MOSCOW
+
+        worker, worker_id = self.ready_member()
+        tomorrow = (datetime.now(MOSCOW).date()+timedelta(days=1)).isoformat()
+        result = self.post(self.owner,'/api/cold/companies',dict(name='Стоп-звонок',phone='+79998887766'))
+        cid = result.json['id']
+        path = '/api/cold/company/'+cid
+        for status in ('no_contact','contacted','callback','do_not_call'):
+            version = self.owner.get(path).json['company']['version']
+            saved = self.post(self.owner,path+'/result',dict(status=status,version=version,date=tomorrow,time='15:00'))
+            self.assertEqual(saved.status_code,200,saved.json)
+        company = self.owner.get(path).json['company']
+        self.assertEqual(company['nextAt'],'')
+        self.assertEqual(company['status'],'do_not_call')
+        tasks = [task for task in self.owner.get('/api/state').json['data']['calls'] if task.get('coldCompanyId')==cid]
+        self.assertEqual([task['workStatus'] for task in tasks],['cancelled'])
+        self.assertEqual(self.post(self.owner,path+'/result',dict(status='contacted',version=company['version'])).status_code,409)
+        filters = self.owner.get('/api/cold/companies').json
+        self.assertEqual((filters['total'],filters['assignable']),(1,0))
+        data = dict(assignee=worker_id,date=tomorrow,time='15:00')
+        self.assertEqual(self.post(self.owner,'/api/cold/batches',dict(data,ids=[cid],reassign=True)).status_code,409)
+        self.assertEqual(self.post(self.owner,'/api/cold/batches',dict(data,filters={},selection=filters['selection'])).status_code,400)
+
+    def test_sales_template_seed_and_separate_edit_permission(self):
+        worker, worker_id = self.ready_member()
+        path = '/api/templates'
+        initial = self.owner.get(path).json
+        objections = [card for card in initial['templates'] if card['type']=='Возражение']
+        self.assertEqual(len(objections),17)
+        self.assertEqual(worker.get(path).status_code,200)
+        changed = dict(objections[0],name='Согласованное возражение',revision=initial['revision'])
+        self.assertEqual(self.post(worker,path,changed,'PUT').status_code,403)
+        snapshot = worker.get('/api/state').json
+        snapshot['data']['templates'][0]['text']='Прямая запись'
+        self.assertEqual(self.write(worker,snapshot).status_code,403)
+        policy = dict(sections=['templates'],actions=['templates.edit'],revision=0)
+        self.assertEqual(self.post(self.owner,'/api/users/'+worker_id+'/access',policy,'PUT').status_code,200)
+        self.login(worker,'worker','worker-changed-test-password')
+        self.assertEqual(self.post(worker,path,changed,'PUT').status_code,200)
+        self.assertEqual(self.post(worker,path,changed,'PUT').status_code,409)
+        restarted = create_app(self.config).test_client()
+        self.login(restarted,'admin','owner-changed-test-password')
+        stored = restarted.get(path).json['templates']
+        self.assertEqual(len(stored),len(initial['templates']))
+        self.assertEqual(next(card['name'] for card in stored if card['id']==changed['id']),changed['name'])
+
     def test_quick_task_without_deadline_and_deal_scope(self):
         worker, worker_id = self.ready_member()
         state = self.owner.get('/api/state').json

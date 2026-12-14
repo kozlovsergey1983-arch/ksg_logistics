@@ -1,5 +1,6 @@
 const coldStatuses = [['new','Не звонили'],['callback','Перезвонить'],['interest','Есть интерес'],
- ['unreachable','Не дозвонились'],['refused','Отказ']];
+ ['unreachable','Не дозвонились'],['no_contact','Не вышли на ответственного'],
+ ['contacted','Контакт установлен'],['refused','Отказ'],['do_not_call','Не звонить']];
 const coldLabels = Object.fromEntries(coldStatuses);
 let coldFilters = {q:'',status:'',assignment:''}, coldPage = 1, coldSelected = new Set();
 let coldRequest = 0, coldSearchTimer, coldActor, coldTotal = 0, coldSelection = '';
@@ -55,7 +56,7 @@ async function loadColdList() {
  try {
   const result=await api('/cold/companies?'+new URLSearchParams({...coldFilters,page:coldPage}));
   if(seq!==coldRequest||!panel.isConnected)return;
-  coldPage=result.page;coldTotal=result.total;coldSelection=result.selection;
+  coldPage=result.page;coldTotal=result.assignable;coldSelection=result.selection;
   const assign=canAct('cold.assign')&&canOpen('tasks');
   panel.innerHTML=`${assign?`<div class="actions cold-toolbar">
    <button onclick="coldSelectPage(this)">Выбрать страницу</button>
@@ -64,13 +65,13 @@ async function loadColdList() {
    <button onclick="coldAssign('next')">Взять следующие из очереди</button></div>`:''}
    <div class="tablewrap"><table><thead><tr>${assign?'<th scope="col">Выбор</th>':''}
    <th scope="col">Компания</th><th scope="col">Статус</th><th scope="col">Ответственный</th><th scope="col"></th></tr></thead><tbody>
-   ${result.companies.map(c=>`<tr>${assign?`<td><input type="checkbox" data-cold-select="${esc(c.id)}" aria-label="Выбрать ${esc(c.name)}" ${coldSelected.has(c.id)?'checked':''}></td>`:''}
+   ${result.companies.map(c=>`<tr>${assign&&c.status==='do_not_call'?'<td></td>':assign?`<td><input type="checkbox" data-cold-select="${esc(c.id)}" aria-label="Выбрать ${esc(c.name)}" ${coldSelected.has(c.id)?'checked':''}></td>`:''}
    <td><button class="link" onclick="coldOpen('${esc(c.id)}')">${esc(c.name)}</button>
    <small>${[c.city,c.phone].filter(Boolean).map(esc).join(' · ')}</small></td>
    <td><span class="badge ${c.status==='interest'?'green':c.status==='callback'?'amber':''}">${esc(coldLabels[c.status])}</span>
    ${c.nextAt?`<small>${esc(c.nextAt.replace('T',' '))} МСК</small>`:''}</td>
    <td>${esc(c.assignee?(result.people[c.assignee]||'Назначен'):'Не назначен')}</td>
-   <td>${partnerCallButton({...c,id:'cold_'+c.id})}</td></tr>`).join('')}
+   <td>${c.status==='do_not_call'?'':partnerCallButton({...c,id:'cold_'+c.id})}</td></tr>`).join('')}
    </tbody></table></div>${result.total?'':'<p class="help">Компаний по этим фильтрам нет.</p>'}
    ${companyPager(coldPage,result.total,'coldTurnPage')}`;
   for(const box of panel.querySelectorAll('[data-cold-select]')){
@@ -139,8 +140,9 @@ async function coldOpen(id) {
   }
   show(`<h2>${esc(c.name)}</h2><p>${[c.city,c.phone,c.inn].filter(Boolean).map(esc).join(' · ')}</p>
    <span class="badge">${esc(coldLabels[c.status]||'В работе')}</span>
-   <div class="actions">${c.status==='promoted'?'':partnerCallButton({...c,id:'cold_'+c.id})}
-   ${canAct('cold.result')&&c.status!=='promoted'&&(!c.assignee||c.assignee===actor.id)?'<button data-cold-result>Записать результат</button>':''}
+   <div class="actions">${['promoted','do_not_call'].includes(c.status)?'':partnerCallButton({...c,id:'cold_'+c.id})}
+   ${salesTemplateButton(`showSalesGuide(()=>coldOpen('${esc(c.id)}'))`)}
+   ${canAct('cold.result')&&!['promoted','do_not_call'].includes(c.status)&&(!c.assignee||c.assignee===actor.id)?'<button data-cold-result>Записать результат</button>':''}
    ${canAct('cold.edit')&&c.status!=='promoted'?'<button data-cold-edit>Изменить</button>':''}
    ${canAct('cold.promote')&&canOpen('partners')&&c.status!=='promoted'?'<button data-cold-promote>Перевести в работу</button>':''}
    ${canAct('cold.result')&&canOpen('partners')&&canOpen('deals')&&c.status!=='promoted'&&(actor.role!=='member'||c.assignee===actor.id)?'<button data-cold-deal>Создать сделку</button>':''}
@@ -159,11 +161,11 @@ async function openColdResultAfterCall(cid) {
  try {
   const actor=currentUser;
   const {company}=await api('/cold/company/'+encodeURIComponent(cid));
-  if(actor===currentUser&&(!company.assignee||company.assignee===actor.id)&&company.status!=='promoted')coldResult(company);
+  if(actor===currentUser&&(!company.assignee||company.assignee===actor.id)&&!['promoted','do_not_call'].includes(company.status))coldResult(company);
  }catch(error){toast(error.message)}
 }
 function coldResult(c) {
- if(!canAct('cold.result'))return;
+ if(c.status==='do_not_call'||!canAct('cold.result'))return;
  coldForm('Результат звонка',`<label class="cold-wide">Результат звонка
   <select name="status" required><option value="">Выбери результат</option>${options(coldStatuses.slice(1),'')}</select></label>
   <div class="cold-callback cold-wide" hidden>
@@ -239,9 +241,10 @@ async function openColdBatch(id) {
   show(`<h2>Поручение на обзвон</h2><p>Обзвонено ${done} из ${total}${released?' · Передано другим: '+released:''}</p>
    ${companies.map(c=>`<div class="row"><div><strong>${esc(c.name)}</strong><small>${esc(c.phone)}</small></div>
     <div class="actions"><span class="badge">${esc(c.batchState==='released'?'Передано':coldLabels[c.status]||'В работе')}</span>
-    ${c.batchState==='pending'?partnerCallButton({...c,id:'cold_'+c.id}):''}
+    ${c.batchState==='pending'&&c.status!=='do_not_call'?partnerCallButton({...c,id:'cold_'+c.id}):''}
     <button onclick="coldOpen('${esc(c.id)}')">Карточка</button></div></div>`).join('')}
-   <button onclick="closeModal()">Закрыть</button>`);
+   <div class="actions">${salesTemplateButton(`showSalesGuide(()=>openColdBatch('${esc(id)}'))`)}
+   <button onclick="closeModal()">Закрыть</button></div>`);
  }catch(error){toast(error.message)}
 }
 async function coldImport() {

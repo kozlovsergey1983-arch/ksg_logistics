@@ -20,6 +20,7 @@ from crm_diadoc import DIADOC_SCHEMA, environment_settings, register_diadoc
 from crm_access import (ACCESS_SCHEMA, ACTIONS, SECTIONS, action_allowed, employee_access,
                         require_action, require_section, restricted_collections, section_allowed, verify_route_access)
 from crm_leads import LEAD_PATH, LEAD_SCHEMA, register_leads
+from crm_sales_templates import SALES_TEMPLATE_SCHEMA, register_sales_templates, seed_sales_templates
 from crm_cold_calls import COLD_SCHEMA, register_cold_calls
 from crm_deals import FINAL_STAGES, publish_search_cargo, register_deal_reports, update_deals, visible_deals
 from crm_deal_reminders import DEAL_REMINDER_SCHEMA, idle_deals, start_deal_activity, track_deal_changes
@@ -141,7 +142,7 @@ def create_app(config=None):
         with db() as q:
             if app.config['DATABASE_URL']:
                 q('SELECT pg_advisory_xact_lock(724199)')
-            for sql in SCHEMA + LEAD_SCHEMA + ACCESS_SCHEMA + COLD_SCHEMA + (AI_SCHEMA if app.config['AI_LOGISTICS_ENABLED'] else []):
+            for sql in SCHEMA + LEAD_SCHEMA + ACCESS_SCHEMA + COLD_SCHEMA + SALES_TEMPLATE_SCHEMA + (AI_SCHEMA if app.config['AI_LOGISTICS_ENABLED'] else []):
                 q(sql)
             if not q('SELECT id FROM users LIMIT 1').fetchone():
                 password = app.config['ADMIN_PASSWORD']
@@ -155,7 +156,9 @@ def create_app(config=None):
             if not q('SELECT id FROM workspace WHERE id=1').fetchone():
                 seed = json.loads((ROOT / 'seed.json').read_text())
                 q('INSERT INTO workspace VALUES (1,0,?)', (json.dumps(seed, ensure_ascii=False),))
+                seed_sales_templates(q, seed, initial=True)
             workspace = json.loads(q('SELECT data FROM workspace WHERE id=1').fetchone()['data'])
+            seed_sales_templates(q, workspace)
             known = {row['deal_id'] for row in q('SELECT deal_id FROM deal_activity').fetchall()}
             now = int(time.time())
             for deal in workspace['deals']:
@@ -254,7 +257,7 @@ def create_app(config=None):
 
     @app.get('/<filename>')
     def assets(filename):
-        if filename not in ('cold-calls.js', 'forms.js', 'app.js', 'style.css', 'ksg-truck.svg', 'auth.js', 'documents.js', 'routes.js', 'crm.js', 'contracts.js', 'ai-logistics.js', 'ai-logistics.css', 'leads.js'):
+        if filename not in ('sales-templates.js', 'cold-calls.js', 'forms.js', 'app.js', 'style.css', 'ksg-truck.svg', 'auth.js', 'documents.js', 'routes.js', 'crm.js', 'contracts.js', 'ai-logistics.js', 'ai-logistics.css', 'leads.js'):
             abort(404)
         response = send_from_directory(ROOT / 'public', filename)
         # Кэшируем статические файлы на 1 год для ускорения повторных загрузок
@@ -640,6 +643,8 @@ def create_app(config=None):
                 if data[name]:
                     abort(403, 'У вас нет доступа к этому разделу')
                 data[name] = previous_data[name]
+            if data['templates'] != previous_data['templates']:
+                require_action('templates.edit')
             old_items = {item['id']: item for item in previous_data['items']}
             if g.user['role'] == 'member' and old_items.keys() - {item['id'] for item in data['items']}:
                 abort(403, 'Удалять заявки может только администратор')
@@ -665,6 +670,8 @@ def create_app(config=None):
                 abort(403, 'Удалять контрагентов может только администратор. Поставь пометку на удаление')
             for pid, partner in new_partners.items():
                 old = old_partners.get(pid, {})
+                if bool(partner.get('doNotCall')) != bool(old.get('doNotCall')):
+                    abort(403, 'Запрет звонка меняется в базе обзвона')
                 if any(partner.get(k) != old.get(k) for k in deletion_fields):
                     abort(403, 'Пометка на удаление изменяется отдельной кнопкой')
                 if bool(partner.get('archived')) != bool(old.get('archived')):
@@ -905,6 +912,7 @@ def create_app(config=None):
         return jsonify(**result, revision=revision)
 
     register_cold_calls(app, db, audit, validate_state)
+    register_sales_templates(app, db, audit)
     register_chat(app, db)
     register_ai_logistics(app, db, audit)
     register_push(app, db)

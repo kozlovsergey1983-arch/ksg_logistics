@@ -443,3 +443,10 @@ body.ksg-mobile .mobile-brand::before{
  .cold-filters{grid-template-columns:1fr}
  .cold-filters select,.cold-search input{width:100%}
 }
+
+.sales-library-results{display:grid;gap:8px;margin-top:12px}
+.sales-template{background:#fff;border:1px solid #dfe5eb;border-radius:8px;padding:12px}
+.sales-template summary{cursor:pointer}
+.sales-template summary small{color:#536575;margin-left:6px}
+.sales-template-text{white-space:pre-wrap;overflow-wrap:anywhere;margin:12px 0}
+.sales-library .cold-tabs{flex-wrap:wrap}
