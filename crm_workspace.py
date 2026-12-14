@@ -1,5 +1,6 @@
 """Compatibility and transition rules for revisioned workspace records."""
 import json
+import json
 import re
 import uuid
 from datetime import date, datetime, timedelta
@@ -83,6 +84,32 @@ def partner_transitions(data, previous, actor):
             abort(403, 'Назначение меняется отдельной кнопкой')
 
 
+def validate_task_parts(task, prior, tasks, user):
+    raw = task.get('checklist', '')
+    try:
+        items = json.loads(raw) if raw else []
+    except (ValueError, TypeError):
+        abort(400, 'Неверный формат чек-листа')
+    if not isinstance(items, list) or len(items) > 40 or any(
+            not isinstance(item, dict) or set(item) != {'text', 'done'}
+            or not isinstance(item['text'], str) or not 1 <= len(item['text'].strip()) <= 250
+            or type(item['done']) is not bool for item in items):
+        abort(400, 'Чек-лист: до 40 пунктов, от 1 до 250 символов каждый')
+    if 'checklist' in task:
+        task['checklist'] = json.dumps(
+            [dict(text=item['text'].strip(), done=item['done']) for item in items], ensure_ascii=False)
+
+    parent_id = task.get('parentTaskId') or ''
+    if prior and parent_id != (prior.get('parentTaskId') or ''):
+        abort(403, 'Родительскую задачу нельзя поменять')
+    if parent_id and not prior:
+        parent = tasks.get(parent_id)
+        if not parent or parent_id == task['id'] or parent.get('parentTaskId'):
+            abort(400, 'Выбери существующую основную задачу')
+        if user['role'] == 'member' and parent.get('assigneeId') != user['id']:
+            abort(403, 'Создавать подзадачи можно только в своих задачах')
+
+
 def task_transitions(data, previous, user, active_users, accessible_deals):
     old = {c['id']: c for c in previous['calls']}
     member = user['role'] == 'member'
@@ -95,6 +122,7 @@ def task_transitions(data, previous, user, active_users, accessible_deals):
                     abort(403, 'Для удаления задачи отправь запрос')
             elif cid in incoming:
                 abort(403, 'Доступны только свои задачи')
+    tasks = {**old, **incoming}
     archived = {p['id'] for p in data['partners'] if p.get('archived')}
     additions = []
     repeat_parents = {task.get('repeatParent') for task in (*old.values(), *data['calls'])}
@@ -127,6 +155,7 @@ def task_transitions(data, previous, user, active_users, accessible_deals):
             abort(400, 'Неизвестный статус задачи')
         if task.get('priority', '') not in ('', 'normal', 'high'):
             abort(400, 'Неизвестный приоритет задачи')
+        validate_task_parts(task, prior, tasks, user)
         validate_schedule(task, prior)
         next_task = repeat_task(task, prior, repeat_parents)
         if next_task and task.get('partner') not in archived and not task.get('deletionRequested'):
@@ -174,4 +203,10 @@ def repeat_task(task, prior, repeat_parents):
         return None
     validate_schedule(task, prior)
     next_date = date.fromisoformat(task['date']) + timedelta(days=REPEAT[repeat])
-    return dict(task, id=str(uuid.uuid4()), date=next_date.isoformat(), done=False, workStatus='open', result='', repeatParent=task['id'])
+    following = dict(task, id=str(uuid.uuid4()), date=next_date.isoformat(), done=False,
+                     workStatus='open', result='', repeatParent=task['id'])
+    if task.get('checklist'):
+        following['checklist'] = json.dumps(
+            [dict(text=item['text'], done=False) for item in json.loads(task['checklist'])],
+            ensure_ascii=False)
+    return following

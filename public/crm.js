@@ -23,10 +23,57 @@ const taskActive = task => !task.done && task.workStatus !== 'cancelled';
 const taskWorkLabel = task => task.done ? 'Выполнена' :
     (workTaskStatuses.find(([key]) => key === task.workStatus)?.[1] || 'Новая');
 
-async function callForm(id, {kind = '', dealId = '', quick = false} = {}) {
+function taskChecklist(task){
+    return task?.checklist ? JSON.parse(task.checklist) : [];
+}
+
+function checklistRow(item = {text:'', done:false}){
+    return `<div class="task-checklist-row">
+        <input type="checkbox" aria-label="Пункт выполнен" ${item.done?'checked':''}>
+        <input type="text" aria-label="Пункт чек-листа" maxlength="250" value="${esc(item.text)}" placeholder="Например, собрать предложения">
+        <button type="button" aria-label="Удалить пункт" data-check-remove>×</button>
+    </div>`;
+}
+
+function bindTaskParts(editor, task){
+    let dirty = false;
+    editor.addEventListener('input', () => { dirty = true; });
+    const list = editor.querySelector('[data-checklist]');
+    const add = editor.querySelector('[data-check-add]');
+    const updateLimit = () => { add.disabled = list.children.length >= 40; };
+    updateLimit();
+    add.onclick = () => {
+        list.insertAdjacentHTML('beforeend', checklistRow());
+        updateLimit();
+        dirty = true;
+        list.lastElementChild.querySelector('input[type=text]').focus();
+    };
+    list.onclick = event => {
+        const remove = event.target.closest('[data-check-remove]');
+        if (!remove) return;
+        remove.closest('.task-checklist-row').remove();
+        dirty = true;
+        updateLimit();
+        add.focus();
+    };
+    for (const button of editor.querySelectorAll('[data-task-open],[data-task-child]')) {
+        button.onclick = () => {
+            if (dirty && !confirm('В карточке есть изменения. Открыть другую задачу без сохранения?')) return;
+            if (button.dataset.taskOpen) callForm(button.dataset.taskOpen);
+            else callForm('', {parentTaskId:task.id});
+        };
+    }
+}
+
+async function callForm(id, {kind = '', dealId = '', quick = false, parentTaskId = ''} = {}) {
+    const parent = db.calls.find(c => c.id === parentTaskId);
+    if (parentTaskId && !parent) return toast('Основная задача недоступна');
+    const parentDeal = db.deals.find(deal => deal.id === parent?.dealId);
     const task = db.calls.find(c => c.id === id) || {
         date: page === 'Календарь' ? calendarDate || today() : '',
-        taskType: kind || 'Прочее', dealId, assigneeId: currentUser.id
+        taskType: kind || 'Прочее',
+        dealId: dealId || parentDeal?.id || '', partner: parent?.partner,
+        parentTaskId, assigneeId: currentUser.id
     };
     const actor = currentUser;
     let assignment = '';
@@ -66,12 +113,27 @@ async function callForm(id, {kind = '', dealId = '', quick = false} = {}) {
          <label>Напоминание<select name="reminder">${options(reminderOptions, task.reminder)}</select></label>
          <label class="task-form-wide">Описание<textarea name="description">${esc(task.description)}</textarea></label>
          <label class="task-form-wide">Итог задачи или звонка<textarea name="result">${esc(task.result)}</textarea></label>`;
-    form(id ? 'Изменить задачу' : kind === 'Звонок' ? 'Запланировать звонок' : 'Новая задача',
-        main + (quick ? `<details class="task-form-wide"><summary>Дополнительные поля</summary><div class="formgrid">${advanced}</div></details>` : advanced),
-        `saveCall(this,'${id || ''}')`);
+    const mainTask = db.calls.find(c => c.id === task.parentTaskId);
+    const children = id ? db.calls.filter(c => c.parentTaskId === id) : [];
+    const checklist = taskChecklist(task);
+    const parts = `<fieldset class="task-form-wide task-parts"><legend>Чек-лист</legend>
+        <div data-checklist>${checklist.map(checklistRow).join('')}</div>
+        <button type="button" data-check-add>Добавить пункт</button>
+    </fieldset>
+    ${task.parentTaskId ? `<div class="task-form-wide">Основная задача:
+        ${mainTask ? `<button type="button" data-task-open="${esc(mainTask.id)}">${esc(mainTask.name)}</button>` : 'недоступна'} </div>` : ''}
+    ${id && !task.parentTaskId ? `<fieldset class="task-form-wide task-parts"><legend>Подзадачи</legend>
+        ${children.map(child => `<div class="row"><button type="button" data-task-open="${esc(child.id)}">${esc(child.name)}</button>
+          <small>${esc(taskWorkLabel(child))}${child.date ? ' · ' + esc(child.date) : ''}</small></div>`).join('')}
+        <button type="button" data-task-child>Добавить подзадачу</button>
+    </fieldset>` : ''}`;
+    form(id ? 'Изменить задачу' : parentTaskId ? 'Новая подзадача' : kind === 'Звонок' ? 'Запланировать звонок' : 'Новая задача',
+        main + (quick ? `<details class="task-form-wide"><summary>Дополнительные поля</summary><div class="formgrid">${advanced}</div></details>` : advanced) + (quick ? `<details class="task-form-wide"><summary>Чек-лист</summary>${parts}</details>` : parts),
+        `saveCall(this,'${id || ''}','${parentTaskId}')`);
+    bindTaskParts($('#modal form'), task);
 }
 
-function saveCall(form, id) {
+function saveCall(form, id, parentTaskId = '') {
     const value = values(form);
     const previous = db.calls.find(c => c.id === id);
     if (!value.date && (value.time || value.repeat || value.reminder)) {
@@ -81,7 +143,11 @@ function saveCall(form, id) {
         return;
     }
     if (value.date && !value.time) value.time = '10:00';
+    const items = [...form.querySelectorAll('.task-checklist-row')].map(row => ({
+        text: row.querySelector('input[type=text]').value.trim(), done: row.querySelector('input[type=checkbox]').checked
+    })).filter(item => item.text);
     put('calls', {...previous, ...value, id: id || uid(), done: previous?.done || false,
+        checklist: JSON.stringify(items), parentTaskId: previous?.parentTaskId || parentTaskId,
         assigneeId: currentUser.role === 'member' ? currentUser.id : value.assigneeId});
 }
 

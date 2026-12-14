@@ -1391,10 +1391,14 @@ function callRows(limit=999){
    const linked=db.deals.find(deal=>deal.id===c.dealId);
    const dial=String(c.phone||'').replace(/[ ()-]/g,'');
    const late=taskActive(c)&&c.date&&taskInstant(c)<Date.now();
+   const checklist=taskChecklist(c);
+   const mainTask=db.calls.find(task=>task.id===c.parentTaskId);
    return `<div class="row task-card"><div>
     <span class="badge task-type" data-type="${esc(taskType(c))}">${esc(taskType(c))}</span> <strong>${esc(c.name)}</strong>
     ${c.deletionRequested?' <span class="badge amber">На удаление</span>':''}
     ${c.priority==='high'?' <span class="badge amber">Высокий приоритет</span>':''}
+    ${checklist.length?`<small>Чек-лист: ${checklist.filter(item=>item.done).length} из ${checklist.length}</small>`:''}
+    ${c.parentTaskId?`<small>Подзадача${mainTask?' · '+esc(mainTask.name):''}</small>`:''}
     <small>${[c.phone,c.topic,c.result].filter(Boolean).map(esc).join(' · ')}</small>
     </div><div class="actions"><span class="badge">${esc(taskWorkLabel(c))}</span>
     <span class="badge ${late?'amber':'gray'}">${late?'Просрочено · ':''}${c.date?esc([c.date,c.time].filter(Boolean).join(' ')):'Без срока'}</span>

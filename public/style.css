@@ -394,3 +394,9 @@ body.ksg-mobile .mobile-brand::before{
 
 .task-form-wide{grid-column:1/-1}
 .task-form-wide summary{cursor:pointer;margin-block:8px}
+
+.task-parts{border:1px solid #dfe7ea;border-radius:10px;padding:12px;min-width:0}
+.task-parts legend{font-weight:650}
+.task-checklist-row{display:grid;grid-template-columns:auto minmax(0,1fr) auto;align-items:center;gap:8px;margin-bottom:8px}
+.task-checklist-row input[type=checkbox]{width:auto;margin:0}
+.task-checklist-row input[type=text]{min-width:0;margin:0}

@@ -88,6 +88,29 @@ class CRMTest(unittest.TestCase):
         persisted['createdBy'] = 'somebody-else'
         self.assertEqual(self.write(worker, saved_state).status_code, 403)
 
+    def test_task_checklist_and_subtask_access(self):
+        import json
+        worker, worker_id = self.ready_member()
+        state = self.owner.get('/api/state').json
+        state['data']['calls'].append(dict(id='parent-task', name='Подобрать три машины',
+            taskType='Прочее', checklist=json.dumps([dict(text=' Собрать ставки ', done=True)])))
+        saved = self.write(self.owner, state)
+        self.assertEqual(saved.status_code, 200, saved.json)
+        state = saved.json
+        parent = next(t for t in state['data']['calls'] if t['id'] == 'parent-task')
+        self.assertEqual(json.loads(parent['checklist']), [dict(text='Собрать ставки', done=True)])
+        state['data']['calls'].append(dict(id='subtask', name='Проверить перевозчика',
+            parentTaskId='parent-task', assigneeId=worker_id, date='2026-12-16', time='12:00'))
+        self.assertEqual(self.write(self.owner, state).status_code, 200)
+        own = worker.get('/api/state').json
+        self.assertEqual([t['id'] for t in own['data']['calls']], ['subtask'])
+        own['data']['calls'].append(dict(id='forged-subtask', name='Чужая задача',
+            parentTaskId='parent-task', assigneeId=worker_id))
+        self.assertEqual(self.write(worker, own).status_code, 403)
+        own['data']['calls'].pop()
+        own['data']['calls'][0]['checklist'] = '[{"text":"Договор","done":"да"}]'
+        self.assertEqual(self.write(worker, own).status_code, 400)
+
     def test_deal_report_and_visibility(self):
         import io
         from openpyxl import load_workbook
