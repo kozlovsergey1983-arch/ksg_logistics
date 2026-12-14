@@ -88,8 +88,9 @@ def create_app(config=None):
         pool = ConnectionPool(
             app.config['DATABASE_URL'],
             kwargs={'row_factory': dict_row, 'connect_timeout': 10},
-            min_size=1,
+            min_size=0,
             max_size=4,
+            max_idle=120,
             timeout=10,
             open=True,
         )
@@ -236,6 +237,10 @@ def create_app(config=None):
 
     @app.get('/healthz')
     def health():
+        return jsonify(status='ok')
+
+    @app.get('/readyz')
+    def readiness():
         with db() as q:
             q('SELECT 1')
         return jsonify(status='ok')

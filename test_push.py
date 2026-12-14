@@ -1,7 +1,7 @@
 import time
 from datetime import datetime, timedelta, timezone
 from unittest import TestCase
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 import test_server
 from crm_push import dispatch, task_events
@@ -14,7 +14,8 @@ class PushTest(TestCase):
     login = test_server.CRMTest.login
     member = test_server.CRMTest.member
 
-    def test_device_registration_and_delivery(self):
+    @patch('crm_push.seconds_until_delivery', return_value=0)
+    def test_device_registration_and_delivery(self, _):
         token = 'sample-firebase-token-123456'
         self.app.config['FCM_PROJECT_ID'] = 'test-project'
         path = '/api/push/device'
@@ -41,7 +42,8 @@ class PushTest(TestCase):
         dispatch(self.app.crm_db, transport, 'https://example.test', now)
         transport.post.assert_called_once()
 
-    def test_lead_notifications_and_recipient_changes(self):
+    @patch('crm_push.seconds_until_delivery', return_value=0)
+    def test_lead_notifications_and_recipient_changes(self, _):
         self.app.config['FCM_PROJECT_ID'] = 'test-project'
         worker, worker_id = test_server.CRMTest.ready_member(self)
         for client, token in ((self.owner, 'sample-owner-token-123456'), (worker, 'sample-worker-token-123456')):
@@ -88,7 +90,8 @@ class PushTest(TestCase):
         self.assertEqual(worker.get('/api/leads/counts').json['counts']['queue'], 1)
         self.assertEqual(worker.get('/api/leads/' + first).json['lead']['phone'], form['phone'])
 
-    def test_deal_reminders_reset_and_send_once_to_each_recipient(self):
+    @patch('crm_push.seconds_until_delivery', return_value=0)
+    def test_deal_reminders_reset_and_send_once_to_each_recipient(self, _):
         from crm_deal_reminders import IDLE_SECONDS
 
         self.app.config['FCM_PROJECT_ID'] = 'test-project'
@@ -137,6 +140,40 @@ class PushTest(TestCase):
         self.assertEqual(self.post(worker, '/api/logout', {}).status_code, 200)
         with self.app.crm_db() as q:
             self.assertIsNone(q('SELECT token FROM push_deal_devices WHERE user_id=?', (worker_id,)).fetchone())
+
+    def test_night_notifications_wait_until_morning(self):
+        from datetime import date
+        from crm_push_hours import MOSCOW
+
+        self.app.config['FCM_PROJECT_ID'] = 'test-project'
+        token = 'sample-owner-night-token-123456'
+        self.assertEqual(self.post(self.owner, '/api/push/device',
+                                  dict(token=token, dealReminders=True), 'PUT').status_code, 200)
+        day = date.today()
+        night = int(datetime(day.year, day.month, day.day, 21, tzinfo=MOSCOW).timestamp())
+        morning = night + 11 * 3600
+        with self.app.crm_db() as q:
+            q('UPDATE push_devices SET registered=?', ((night - 3600) * 1000,))
+            q('UPDATE sessions SET expires=?', (night + 1800,))
+            q('INSERT INTO chat_messages VALUES (?,?,?,?,?,?)',
+              ('night-chat', 'sender', 'Sender', '', 'Update', night * 1000))
+        guest = self.app.test_client()
+        with patch('crm_leads.time.time', return_value=night):
+            response = guest.post('/api/lead', headers={'Origin': 'https://ksg-logistics.ru'},
+                                  json=dict(name='Клиент', phone='79991234567', requestId='01234567-aaaa-bbbb-cccc-123456789012',
+                                            **{'from': 'Москва', 'to': 'Казань'}))
+        self.assertEqual(response.status_code, 201)
+        transport = Mock()
+        transport.post.return_value.ok = True
+        dispatch(lambda: self.fail('Background dispatcher opened the database at night'),
+                 transport, 'https://example.test', night)
+        transport.post.assert_not_called()
+        for _ in range(2):
+            dispatch(self.app.crm_db, transport, 'https://example.test', morning)
+        self.assertEqual(transport.post.call_count, 2)
+        self.assertIn('leadId', transport.post.call_args.kwargs['json']['message']['data'])
+        self.assertEqual(self.owner.get('/healthz').status_code, 200)
+        self.assertEqual(self.owner.get('/readyz').status_code, 200)
 
     def test_task_event_for_assignee_in_moscow_time(self):
         moment = datetime(2026, 12, 6, 14, tzinfo=timezone(timedelta(hours=3)))

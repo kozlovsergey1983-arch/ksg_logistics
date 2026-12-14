@@ -5,6 +5,8 @@ import subprocess
 import threading
 import time
 
+from crm_push_hours import seconds_until_delivery
+
 
 def main():
     web = [
@@ -31,7 +33,8 @@ def main():
     try:
         while not stopping.is_set() and server.poll() is None:
             now = time.monotonic()
-            if now >= retry_at and (sender is None or sender.poll() is not None):
+            if (not seconds_until_delivery(time.time()) and now >= retry_at
+                    and (sender is None or sender.poll() is not None)):
                 print('Starting CRM push worker', flush=True)
                 sender = subprocess.Popen(push)
                 retry_at = now + 30
