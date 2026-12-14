@@ -22,6 +22,21 @@ function companyPager(pageNo, total, action) {
   <button ${pageNo<=1?'disabled':''} onclick="${action}(${pageNo-1})">←</button>
   <span>Страница ${pageNo} из ${last}</span><button ${pageNo>=last?'disabled':''} onclick="${action}(${pageNo+1})">→</button></div>`;
 }
+function coldContactDetails(company){
+ const copy=company.phone&&!['do_not_call','promoted'].includes(company.status);
+ return `<div class="cold-contact-details">
+  <span><b>Сфера</b> ${esc(company.industry)||'Не указана'}</span>
+  <span><b>Контакт</b> ${esc(company.contact)||'Не указан'}</span>
+  <div class="cold-contact-phone">
+   ${company.phone?`<strong>${esc(company.phone)}</strong>`:'<span>Телефон не указан</span>'}
+   ${copy?`<button type="button" class="link" data-cold-copy-phone="${esc(company.phone)}">Копировать номер</button>`:''}
+  </div>
+ </div>`;
+}
+document.addEventListener('click',event=>{
+ const button=event.target.closest('[data-cold-copy-phone]');
+ if(button)copySalesText(button.dataset.coldCopyPhone);
+});
 function renderColdCalls(root) {
  if(coldActor!==currentUser.id){
   coldActor=currentUser.id;
@@ -67,7 +82,7 @@ async function loadColdList() {
    <th scope="col">Компания</th><th scope="col">Статус</th><th scope="col">Ответственный</th><th scope="col"></th></tr></thead><tbody>
    ${result.companies.map(c=>`<tr>${assign&&c.status==='do_not_call'?'<td></td>':assign?`<td><input type="checkbox" data-cold-select="${esc(c.id)}" aria-label="Выбрать ${esc(c.name)}" ${coldSelected.has(c.id)?'checked':''}></td>`:''}
    <td><button class="link" onclick="coldOpen('${esc(c.id)}')">${esc(c.name)}</button>
-   <small>${[c.city,c.phone].filter(Boolean).map(esc).join(' · ')}</small></td>
+   ${c.city?`<small>${esc(c.city)}</small>`:''}${coldContactDetails(c)}</td>
    <td><span class="badge ${c.status==='interest'?'green':c.status==='callback'?'amber':''}">${esc(coldLabels[c.status])}</span>
    ${c.nextAt?`<small>${esc(c.nextAt.replace('T',' '))} МСК</small>`:''}</td>
    <td>${esc(c.assignee?(result.people[c.assignee]||'Назначен'):'Не назначен')}</td>
@@ -119,11 +134,12 @@ function coldForm(title, content, handler) {
 }
 async function coldEdit(c=null) {
  const company=c||{};
+ const phoneRequired=!c||Boolean(c.phone);
  coldForm(c?'Редактировать компанию':'Новая компания для обзвона',
-  field('name','Компания',company.name,'text',true)+field('phone','Телефон',company.phone,'tel',true)+
-  field('inn','ИНН',company.inn)+field('city','Город',company.city)+field('contact','Контактное лицо',company.contact)+
+  field('name','Компания',company.name,'text',true)+field('phone','Телефон',company.phone,'tel',phoneRequired)+
+  field('inn','ИНН',company.inn)+field('city','Город',company.city)+field('contact','Контактное лицо',company.contact)+field('industry','Сфера деятельности',company.industry)+
   select('role','Тип',['Грузоотправитель','Перевозчик','Оба'],company.role||'Грузоотправитель'),async editor=>{
-   if(!coldFieldCheck(editor,'name','Укажи название компании')||!coldFieldCheck(editor,'phone','Укажи телефон'))return;
+   if(!coldFieldCheck(editor,'name','Укажи название компании')||(phoneRequired&&!coldFieldCheck(editor,'phone','Укажи телефон')))return;
    await api('/cold/companies'+(c?'/'+encodeURIComponent(c.id):''),c?'PATCH':'POST',{...values(editor),version:company.version});
    closeModal();await loadColdList();toast('Компания сохранена');
   });
@@ -138,7 +154,7 @@ async function coldOpen(id) {
    if(actor===currentUser&&db.partners.some(partner=>partner.id===id))partnerForm(id);
    return;
   }
-  show(`<h2>${esc(c.name)}</h2><p>${[c.city,c.phone,c.inn].filter(Boolean).map(esc).join(' · ')}</p>
+  show(`<h2>${esc(c.name)}</h2><p>${[c.city,c.inn].filter(Boolean).map(esc).join(' · ')}</p>${coldContactDetails(c)}
    <span class="badge">${esc(coldLabels[c.status]||'В работе')}</span>
    <div class="actions">${['promoted','do_not_call'].includes(c.status)?'':partnerCallButton({...c,id:'cold_'+c.id})}
    ${salesTemplateButton(`showSalesGuide(()=>coldOpen('${esc(c.id)}'))`)}
@@ -239,7 +255,7 @@ async function openColdBatch(id) {
  try{
   const {companies,total,done,released}=await api('/cold/batches/'+encodeURIComponent(id));
   show(`<h2>Поручение на обзвон</h2><p>Обзвонено ${done} из ${total}${released?' · Передано другим: '+released:''}</p>
-   ${companies.map(c=>`<div class="row"><div><strong>${esc(c.name)}</strong><small>${esc(c.phone)}</small></div>
+   ${companies.map(c=>`<div class="row"><div><strong>${esc(c.name)}</strong>${coldContactDetails(c)}</div>
     <div class="actions"><span class="badge">${esc(c.batchState==='released'?'Передано':coldLabels[c.status]||'В работе')}</span>
     ${c.batchState==='pending'&&c.status!=='do_not_call'?partnerCallButton({...c,id:'cold_'+c.id}):''}
     <button onclick="coldOpen('${esc(c.id)}')">Карточка</button></div></div>`).join('')}
@@ -249,7 +265,7 @@ async function openColdBatch(id) {
 }
 async function coldImport() {
  coldForm('Импорт базы обзвона',`<label class="cold-wide">Файл .xlsx *<input name="file" type="file" accept=".xlsx"></label>
-  <p class="help cold-wide">Столбцы «Компания» и «Телефон» обязательны. Дополнительно можно указать ИНН, город и контактное лицо.</p>
+  <p class="help cold-wide">Столбцы «Компания» и «Телефон» обязательны. Дополнительно можно указать ИНН, город, контактное лицо и сферу деятельности.</p>
   <div class="cold-wide" data-cold-preview></div>`,async editor=>{
    if(!coldFieldCheck(editor,'file','Выбери файл Excel'))return;
    const payload=new FormData(editor);

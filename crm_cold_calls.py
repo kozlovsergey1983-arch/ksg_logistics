@@ -73,10 +73,10 @@ def scheduled(value):
     return day, hour
 
 
-def company_input(value):
+def company_input(value, *, phone_required=True):
     name = short_text(value.get('name', ''), 'Компания', 250, True)
-    phone = short_text(value.get('phone', ''), 'Телефон', 40, True)
-    if not re.fullmatch(r'\+?[0-9 ()\-–—]+', phone) or not 7 <= len(phone_key(phone)) <= 15:
+    phone = short_text(value.get('phone', ''), 'Телефон', 40, phone_required)
+    if phone and (not re.fullmatch(r'\+?[0-9 ()\-–—]+', phone) or not 7 <= len(phone_key(phone)) <= 15):
         abort(400, 'Укажи полный номер телефона')
     inn = re.sub(r'\s+', '', short_text(value.get('inn', ''), 'ИНН', 20))
     if inn and not re.fullmatch(r'[0-9]{10}|[0-9]{12}', inn):
@@ -86,6 +86,7 @@ def company_input(value):
         abort(400, 'Проверь тип компании')
     return dict(name=name, phone=phone, inn=inn, role=role,
                 city=short_text(value.get('city', ''), 'Город', 150),
+                industry=short_text(value.get('industry', ''), 'Сфера деятельности', 250),
                 contact=short_text(value.get('contact', ''), 'Контактное лицо', 150))
 
 
@@ -119,7 +120,7 @@ def lock(q):
 
 def as_company(row):
     data = json.loads(row['data'])
-    return {key: data.get(key, '') for key in ('name','phone','inn','role','city','contact')} | {
+    return {key: data.get(key, '') for key in ('name','phone','inn','role','city','contact','industry')} | {
         'id': row['id'], 'assignee': row['assignee'], 'status': row['status'],
         'nextAt': row['next_at'], 'version': row['version'],
     }
@@ -137,7 +138,7 @@ def list_companies(q, args):
         if assignment == 'queue' and row['assignee'] or assignment == 'mine' and row['assignee'] != g.user['id']:
             continue
         company = as_company(row)
-        if search and search not in ' '.join(company[key] or '' for key in ('name','inn','phone','contact','city')).casefold() and not (
+        if search and search not in ' '.join(company[key] or '' for key in ('name','inn','phone','contact','city','industry')).casefold() and not (
                 search.isdigit() and search in phone_key(company['phone'] or '')):
             continue
         result.append(company)
@@ -208,19 +209,20 @@ def register_cold_calls(app, db, audit, validate):
     @app.patch('/api/cold/companies/<cid>')
     def cold_save(cid=None):
         require_action('cold.edit')
-        company = company_input(request.json)
         with db() as q:
             lock(q)
             _, data = workspace(q)
             existing = require_company(q, cid) if cid else None
+            previous = json.loads(existing['data']) if existing else {}
             if existing and existing['status'] in ('promoted','removed'):
                 abort(409, 'Компания уже перенесена')
             if existing and existing['version'] != request.json.get('version'):
                 abort(409, 'Карточка изменилась. Обнови список')
+            company = company_input({**previous, **request.json}, phone_required=not existing or bool(previous.get('phone')))
             if contact_keys(company) & duplicate_keys(q, data['partners'], cid or ''):
                 abort(409, 'Компания с таким ИНН или телефоном уже есть в базе')
             if existing:
-                company = {**json.loads(existing['data']), **company}
+                company = {**previous, **company}
                 q('UPDATE cold_companies SET data=?,version=version+1 WHERE id=?', (encode(company), cid))
             else:
                 cid = identifier()
@@ -499,7 +501,8 @@ def register_cold_calls(app, db, audit, validate):
                 try:
                     c = company_input(dict(name=name, phone=row.get('Телефон',''), inn=row.get('ИНН',''),
                                            city=row.get('Город / район') or row.get('Город',''),
-                                           contact=row.get('Контактное лицо','')))
+                                           contact=row.get('Контактное лицо',''),
+                                           industry=row.get('Сфера деятельности') or row.get('Отрасль','')))
                 except BadRequest as error:
                     errors.append(dict(row=index, name=name, reason=error.description))
                     continue
@@ -524,9 +527,9 @@ def register_cold_calls(app, db, audit, validate):
             rows = list_companies(q, request.args)
         out = io.StringIO()
         writer = csv.writer(out, delimiter=';')
-        writer.writerow(['Компания','Телефон','ИНН','Город','Статус'])
+        writer.writerow(['Компания','Телефон','ИНН','Город','Сфера деятельности','Контактное лицо','Статус'])
         for row in rows:
-            values = [row['name'],row['phone'],row['inn'],row['city'],STATUS[row['status']]]
+            values = [row['name'],row['phone'],row['inn'],row['city'],row['industry'],row['contact'],STATUS[row['status']]]
             writer.writerow(["'"+value if str(value).lstrip().startswith(('=','+','-','@')) else value for value in values])
         return Response('\ufeff'+out.getvalue(), mimetype='text/csv',
                         headers={'Content-Disposition': 'attachment; filename=cold-calls.csv'})

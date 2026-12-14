@@ -468,3 +468,9 @@ body.ksg-mobile .mobile-brand::before{
 @container (min-width:1060px){
  #partners.cards:is([data-view="4"],[data-view="5"]) .partner-card{padding:14px}
 }
+
+.cold-contact-details{display:grid;gap:4px;margin-top:8px;font-size:14px;line-height:1.4;overflow-wrap:anywhere}
+.cold-contact-details b{margin-right:4px}
+.cold-contact-phone{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
+.cold-contact-phone strong{font-size:18px;font-variant-numeric:tabular-nums;user-select:text}
+.cold-contact-phone button{min-height:36px}
