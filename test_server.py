@@ -97,6 +97,45 @@ class CRMTest(unittest.TestCase):
         self.assertEqual(restricted['data']['items'], [])
         self.assertNotEqual(restricted['snapshot'], visible['snapshot'])
 
+    def test_workspace_overview_limits_data_and_revalidates_task_access(self):
+        from datetime import datetime
+        from crm_workspace import MOSCOW
+
+        worker, worker_id = self.ready_member()
+        day = datetime.now(MOSCOW).date().isoformat()
+        state = self.owner.get('/api/state').json
+        state['data']['partners'].append(dict(id='archived', name='Архив'))
+        state['data']['calls'] = [
+            dict(id='worker', name='Задача сотрудника', taskType='Встреча', date=day, time='10:00',
+                 reminder='0', assigneeId=worker_id, topic='Подробности задачи'),
+            dict(id='team', name='Задача команды', taskType='Встреча', date=day, time='09:00'),
+            dict(id='archive-call', name='Звонок в архив', taskType='Звонок', date=day, time='08:00',
+                 partner='archived'),
+            dict(id='done', name='Завершено', taskType='Встреча', date=day, time='08:00', done=True),
+        ]
+        result = self.write(self.owner, state)
+        self.assertEqual(result.status_code, 200, result.json)
+        state = self.owner.get('/api/state').json
+        state['data']['partners'][0].update(archived=True, archiveReason='Тест')
+        result = self.write(self.owner, state)
+        self.assertEqual(result.status_code, 200, result.json)
+        path = '/api/workspace-overview'
+        summary = self.owner.get(path).json
+        self.assertEqual(summary['taskCount'], 2)
+        self.assertEqual([task['name'] for task in summary['due']], ['Задача команды', 'Задача сотрудника'])
+        self.assertNotIn('data', summary)
+        self.assertNotIn('topic', summary['due'][1])
+        self.assertEqual(self.owner.get(path, query_string={'snapshot': summary['snapshot']}).json, {'unchanged': True})
+        own = worker.get(path, query_string={'snapshot': summary['snapshot']}).json
+        self.assertEqual(own['taskCount'], 1)
+        self.assertEqual([task['id'] for task in own['reminders']], ['worker'])
+
+        access = dict(sections=['overview'], actions=[], revision=0)
+        self.assertEqual(self.post(self.owner, '/api/users/' + worker_id + '/access', access, 'PUT').status_code, 200)
+        self.login(worker, 'worker', 'worker-changed-test-password')
+        restricted = worker.get(path, query_string={'snapshot': own['snapshot']}).json
+        self.assertEqual((restricted['taskCount'], restricted['due'], restricted['reminders']), (0, [], []))
+
     def test_quick_task_without_deadline_and_deal_scope(self):
         worker, worker_id = self.ready_member()
         state = self.owner.get('/api/state').json

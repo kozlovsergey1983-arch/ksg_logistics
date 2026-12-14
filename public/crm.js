@@ -451,9 +451,9 @@ function calendarShell() {
 }
 
 const notifiedTasks = new Set();
-function taskReminders() {
-    for (const task of db.calls) {
-        if (!callInQueue(task) || !taskActive(task) || task.deletionRequested || task.assigneeId !== currentUser.id || !task.reminder) continue;
+function taskReminders(reminders = null) {
+    for (const task of reminders ?? db.calls) {
+        if (!reminders && (!callInQueue(task) || !taskActive(task) || task.deletionRequested || task.assigneeId !== currentUser.id || !task.reminder)) continue;
         const key = [currentUser.id, task.id, task.date, task.time, task.reminder].join(':');
         const instant = taskInstant(task);
         if (Date.now() >= instant - Number(task.reminder) * 60000 && Date.now() <= instant + 15 * 60000 && !notifiedTasks.has(key)) {
@@ -785,18 +785,19 @@ async function pollCrm() {
         }
         previousUnread = count;
         if (page === 'Мессенджер') await Promise.all([refreshDialogs(), loadChat()]);
-        if (!busy && !$('#modal').open && ['Обзор', 'Календарь', 'Задачи и звонки'].includes(page)) {
-            const baseline = revision;
-            const next = await api('/state');
-            if (currentUser?.id === actor && !busy && revision === baseline && next.revision > baseline && !$('#modal').open &&
-                ['Обзор', 'Календарь', 'Задачи и звонки'].includes(page)) {
-                db = next.data;
-                revision = next.revision;
-                $('#syncStatus').textContent = 'Общая база · версия ' + revision;
-                render();
-            }
+        if (!workspaceIsLoaded() && canOpen('overview')) {
+            const changed = await syncOverview();
+            if (currentUser?.id !== actor) return;
+            if (changed && page === 'Обзор' && !document.hidden && !$('#modal').open) render();
+            if (!workspaceIsLoaded()) taskReminders(overviewData()?.reminders ?? []);
+        } else if (workspaceIsLoaded() && !document.hidden && !busy && !$('#modal').open &&
+                   ['Обзор', 'Календарь', 'Задачи и звонки'].includes(page) &&
+                   !['INPUT','TEXTAREA','SELECT'].includes(document.activeElement.tagName)) {
+            const section = page;
+            const changed = await loadState({conditional:true});
+            if (changed && currentUser?.id === actor && page === section && !busy && !$('#modal').open) render();
         }
-        if (currentUser?.id === actor) taskReminders();
+        if (currentUser?.id === actor && workspaceIsLoaded()) taskReminders();
     } catch {
         // A transient failure is retried on the next poll.
     } finally {

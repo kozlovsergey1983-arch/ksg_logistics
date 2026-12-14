@@ -83,11 +83,14 @@ document.addEventListener('visibilitychange',updateStaffPresence);
 setInterval(updateStaffPresence,30000);
 
 function overview(root){
- const due=db.calls.filter(c=>taskActive(c)&&c.date&&c.date<=today()&&callInQueue(c));
+ const summary=workspaceIsLoaded()?null:overviewData();
+ const loading=!workspaceIsLoaded()&&!summary;
+ const due=summary?.due|| (workspaceIsLoaded()?db.calls.filter(c=>taskActive(c)&&c.date&&c.date<=today()&&callInQueue(c)):[]);
+ const taskCount=summary?.taskCount??due.filter(c=>c.date===today()).length;
  root.innerHTML=heading('Обзор','Заявки и задачи на сегодня')+`<div class="stats">
   ${canOpen('leads')?`<button class="stat overview-link overview-queue" onclick="openLeadQueue('queue')"><small>Без ответственного</small><strong id="leadQueueCount">…</strong></button>
   <button class="stat overview-link overview-mine" onclick="openLeadQueue('mine')"><small>Мои заявки в работе</small><strong id="leadMineCount">…</strong></button>`:''}
-  <button class="stat overview-link overview-tasks" onclick="go('Задачи и звонки')"><small>Задачи на сегодня</small><strong>${due.filter(c=>c.date===today()).length}</strong></button>
+  <button class="stat overview-link overview-tasks" onclick="go('Задачи и звонки')"><small>Задачи на сегодня</small><strong>${loading?'…':taskCount}</strong></button>
   ${canOpen('deals')?`<button class="stat overview-link overview-idle" onclick="openIdleDeals()"><small>Сделки без движения</small><strong id="idleDealCount">${idleDealActor===currentUser.id?idleDealIds.size:'…'}</strong></button>`:''}
   ${currentUser.role!=='member'?`<section class="stat staff-presence" aria-labelledby="staffPresenceTitle">
    <div class="staff-presence-heading"><h2 id="staffPresenceTitle">Сотрудники онлайн</h2><span class="badge" id="staffOnlineCount" aria-label="Количество сотрудников в сети">…</span></div>
@@ -96,7 +99,13 @@ function overview(root){
   </div><section class="panel"><div class="sectionhead"><h2>Ближайшие дела</h2><button onclick="go('Календарь')">Календарь →</button></div>
   ${due.sort((a,b)=>(a.date+a.time).localeCompare(b.date+b.time)).slice(0,5).map(c=>`<div class="row"><div><strong>${esc(c.name)}</strong>
    <small>${esc(c.date)} · ${esc(c.time)}${c.date<today()?' · Просрочена':''}</small></div>
-   <button onclick="go('Задачи и звонки')">К задачам</button></div>`).join('')||'<p>На сегодня дел нет.</p>'}</section>`;
+   <button onclick="go('Задачи и звонки')">К задачам</button></div>`).join('')||(loading?'<p id="overviewTaskLoading">Загружаем задачи…</p>':'<p>На сегодня дел нет.</p>')}</section>`;
+ if(loading){
+  const status=$('#overviewTaskLoading');
+  syncOverview().then(()=>{if(status.isConnected&&overviewData())render()}).catch(error=>{
+   if(status.isConnected)status.textContent=error.message;
+  });
+ }
  loadStaffPresence();
  refreshDealReminders();
  const pending=$('#leadQueueCount'), mine=$('#leadMineCount');

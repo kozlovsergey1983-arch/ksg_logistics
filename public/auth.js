@@ -17,13 +17,41 @@ async function api(path,method='GET',data){
 }
 function authCard(html){document.body.classList.add('locked');$('#authScreen').innerHTML=`<div class="authcard"><div class="authbrand">КСГ <small>РАБОЧЕЕ МЕСТО КОМАНДЫ</small></div>${html}</div>`;}
 function loginScreen(){authCard(`<h1>Вход в рабочее место</h1><p>Введи учётные данные, полученные от администратора.</p><form onsubmit="signIn(this);return false"><label>Логин<input name="login" required autocomplete="username" maxlength="100" autofocus></label><label>Пароль<input name="password" required type="password" autocomplete="current-password" maxlength="256"></label><p id="authError" role="alert"></p><button class="primary">Войти</button></form><p class="authhint">Забыл пароль? Обратись к администратору своей команды.</p>`)}
-async function boot(){try{const r=await api('/session');csrf=r.csrf;currentUser=r.user;staffAccess=r.access??null;workspaceMenuOrder=r.menuOrder??null;document.body.dataset.mobileMember=r.mobileMember?'yes':'';document.body.dataset.aiLogistics=r.aiLogistics?'enabled':'';document.body.dataset.aiWebSearch=r.aiWebSearch?'enabled':'';document.body.dataset.aiPublicTariffs=r.aiPublicTariffs?'enabled':'';document.body.dataset.aiPaidSearch=r.aiPaidSearch?'enabled':'';if(!currentUser)return loginScreen();if(currentUser.must_change)return passwordScreen(true);await loadState();document.body.classList.remove('locked');$('#authScreen').innerHTML='';accountBar();render();updateStaffPresence();resumeNativePartnerCall();resumeLeadNotification();resumeDealReminder()}catch(e){authCard(`<h1>Нет соединения</h1><p>${esc(e.message)}</p><button onclick="boot()">Повторить</button>`)}}
+async function boot(){try{const r=await api('/session');csrf=r.csrf;currentUser=r.user;staffAccess=r.access??null;workspaceMenuOrder=r.menuOrder??null;document.body.dataset.mobileMember=r.mobileMember?'yes':'';document.body.dataset.aiLogistics=r.aiLogistics?'enabled':'';document.body.dataset.aiWebSearch=r.aiWebSearch?'enabled':'';document.body.dataset.aiPublicTariffs=r.aiPublicTariffs?'enabled':'';document.body.dataset.aiPaidSearch=r.aiPaidSearch?'enabled':'';if(!currentUser)return loginScreen();if(currentUser.must_change)return passwordScreen(true);if(page!=='Обзор'||!canOpen('overview')||window.ksgNativePartnerCalls||new URLSearchParams(location.search).has('deal'))await ensureWorkspace();document.body.classList.remove('locked');$('#authScreen').innerHTML='';accountBar();render();updateStaffPresence();resumeNativePartnerCall();resumeLeadNotification();resumeDealReminder()}catch(e){authCard(`<h1>Нет соединения</h1><p>${esc(e.message)}</p><button onclick="boot()">Повторить</button>`)}}
 async function signIn(f){const b=f.querySelector('button');b.disabled=true;try{const r=await api('/login','POST',values(f));csrf=r.csrf;currentUser=r.user;workspaceMenuOrder=r.menuOrder??null;document.body.dataset.mobileMember=r.mobileMember?'yes':'';await boot()}catch(e){$('#authError').textContent=e.message;b.disabled=false}}
 function passwordScreen(required=false){if($('#modal').open)closeModal();authCard(`<h1>${required?'Смени временный пароль':'Смена пароля'}</h1><p>Пароль от 12 символов. После смены войди заново.</p><form onsubmit="changePassword(this);return false"><label>Текущий пароль<input name="old" type="password" autocomplete="current-password" required maxlength="256"></label><label>Новый пароль<input name="password" type="password" autocomplete="new-password" minlength="12" maxlength="256" required></label><label>Повтори новый пароль<input name="confirm" type="password" autocomplete="new-password" minlength="12" maxlength="256" required></label><p id="authError" role="alert"></p><button class="primary">Сохранить пароль</button></form><button onclick="signOut()">Выйти</button>${required?'':'<button onclick="boot()">Отмена</button>'}`)}
 async function changePassword(f){const v=values(f);if(v.password!==v.confirm){showFieldError(f.elements.confirm,'Пароли не совпадают');f.elements.confirm.focus();return}const b=f.querySelector('button');b.disabled=true;try{await api('/password','POST',v);await boot();toast('Пароль изменён. Войди с новым паролем')}catch(e){$('#authError').textContent=e.message;b.disabled=false}}
 function accountBar(){$('#accountBar').innerHTML=`<b>${esc(currentUser.name)}</b> · ${roles[currentUser.role]} <button onclick="passwordScreen()">Пароль</button> <button onclick="signOut()">Выйти</button>`;$('.import').style.display=currentUser.role==='member'?'none':'inline';}
 async function signOut(){try{await api('/logout','POST',{});currentUser=null;resetChat();syncActor='';previousUnread=0;notifiedTasks.clear();documentsCache=[];documentsRevision=0;documentsRequest++;db={items:[],partners:[],deals:[],calls:[],notes:[],templates:[]};selected.clear();page='Обзор';$('#app').innerHTML='';if($('#modal').open)closeModal();await boot()}catch(e){toast(e.message)}}
 let workspaceSnapshot = null;
+let workspaceActor = null;
+let workspaceLoad = null;
+let overviewSnapshot = null;
+let overviewLoad = null;
+function workspaceIsLoaded(){return workspaceActor!==null&&workspaceActor===currentUser}
+async function ensureWorkspace(){
+ if(workspaceIsLoaded())return;
+ const actor=currentUser;
+ if(workspaceLoad?.actor===actor)return workspaceLoad.promise;
+ const entry={actor,promise:loadState()};
+ workspaceLoad=entry;
+ try{await entry.promise}finally{if(workspaceLoad===entry)workspaceLoad=null}
+}
+function overviewData(){return overviewSnapshot?.actor===currentUser?overviewSnapshot.data:null}
+async function syncOverview(){
+ const actor=currentUser;
+ if(overviewLoad?.actor===actor)return overviewLoad.promise;
+ const key=overviewData()?.snapshot||'';
+ const entry={actor,promise:(async()=>{
+  const result=await api('/workspace-overview?snapshot='+encodeURIComponent(key));
+  if(actor!==currentUser||result.unchanged)return false;
+  overviewSnapshot={actor,data:result};
+  if(!workspaceIsLoaded())$('#syncStatus').textContent='Общая база · версия '+result.revision;
+  return true;
+ })()};
+ overviewLoad=entry;
+ try{return await entry.promise}finally{if(overviewLoad===entry)overviewLoad=null}
+}
 let workspacePolling = false;
 async function loadState({conditional = false} = {}){
  const actor=currentUser;
@@ -34,13 +62,14 @@ async function loadState({conditional = false} = {}){
  if(!r.unchanged){
   db=r.data;
   revision=r.revision;
+  workspaceActor=actor;
   workspaceSnapshot={actor,revision,key:r.snapshot||''};
  }
  $('#syncStatus').textContent='Общая база · версия '+revision+' · '+new Date().toLocaleTimeString('ru-RU',{timeZone:'Europe/Moscow'});
  return !r.unchanged;
 }
-async function refreshWorkspace(){if(busy)return;try{await loadState({conditional:true});if(page==='Пользователи')await usersPage();else render();toast('Данные обновлены')}catch(e){toast(e.message)}}
-async function persist(candidate){if(busy){toast('Дождись сохранения предыдущего изменения');return false}busy=true;document.body.classList.add('saving');$('#syncStatus').textContent='Сохранение…';try{const r=await api('/state','PUT',{data:candidate,revision});db=r.data||candidate;revision=r.revision;$('#syncStatus').textContent='Сохранено в общей базе · версия '+revision;return true}catch(e){$('#syncStatus').textContent='Не сохранено';if(e.status===409){await loadState();alert('Другой сотрудник уже изменил базу. Твоё изменение НЕ записано. Проверь обновлённые данные, затем повтори изменение. В открытой форме текст сохранён.')}else toast(e.message);return false}finally{busy=false;document.body.classList.remove('saving')}}
+async function refreshWorkspace(){if(busy)return;try{if(!workspaceIsLoaded()&&page==='Обзор')await syncOverview();else await loadState({conditional:true});if(page==='Пользователи')await usersPage();else render();toast('Данные обновлены')}catch(e){toast(e.message)}}
+async function persist(candidate){if(!workspaceIsLoaded()){toast('Дождись загрузки общей базы и повтори изменение');return false}if(busy){toast('Дождись сохранения предыдущего изменения');return false}busy=true;document.body.classList.add('saving');$('#syncStatus').textContent='Сохранение…';try{const r=await api('/state','PUT',{data:candidate,revision});db=r.data||candidate;revision=r.revision;$('#syncStatus').textContent='Сохранено в общей базе · версия '+revision;return true}catch(e){$('#syncStatus').textContent='Не сохранено';if(e.status===409){await loadState();alert('Другой сотрудник уже изменил базу. Твоё изменение НЕ записано. Проверь обновлённые данные, затем повтори изменение. В открытой форме текст сохранён.')}else toast(e.message);return false}finally{busy=false;document.body.classList.remove('saving')}}
 async function usersPage(){if(currentUser?.role!=='owner')return;page='Пользователи';render();try{const [r,a]=await Promise.all([api('/users'),api('/audit')]);usersCache=r.users;$('#app').innerHTML=heading('Пользователи и доступ','Все активные сотрудники работают с общей базой. Управление доступом — у администраторов.',addbtn('Добавить пользователя','userForm()'))+`<section class="panel"><div class="tablewrap"><table><thead><tr><th>ИМЯ / ЛОГИН</th><th>РОЛЬ</th><th>СТАТУС</th><th></th></tr></thead><tbody>${r.users.map(u=>`<tr><td><strong>${esc(u.name)}</strong><small>${esc(u.login)}</small></td><td>${roles[u.role]}</td><td><span class="badge ${u.active?'':'gray'}">${u.active?'Активен':'Отключён'}</span>${u.must_change?'<small>Нужна смена пароля</small>':''}</td><td>${u.role!=='owner'&&u.id!==currentUser.id&&(currentUser.role==='owner'||u.role==='member')?`<button onclick="userForm('${u.id}')">Управлять</button>`:'—'}</td></tr>`).join('')}</tbody></table></div></section><section class="panel"><h2>Журнал действий</h2><p>Последние 200 событий: входы, изменения базы и доступа.</p>${a.events.map(e=>`<div class="row"><span>${esc(e.actor)} · ${esc(e.action)} ${esc(e.target)}</span><small>${new Date(e.created*1000).toLocaleString('ru-RU',{timeZone:'Europe/Moscow'})}</small></div>`).join('')||'<p>Пока пусто</p>'}</section>`}catch(e){toast(e.message)}}
 function userForm(id){const u=usersCache.find(x=>x.id===id);const roleOptions=currentUser.role==='owner'?['member','admin']:['member'];show(`<h2>${u?'Управление пользователем':'Новый пользователь'}</h2><form></form>`);
  // Use an explicit form here, so administrator input never enters an inline handler.
@@ -110,7 +139,7 @@ async function staffPermissionsForm(user){
  }catch(error){toast(error.message)}
 }
 setInterval(async()=>{
- if(document.hidden||workspacePolling||!currentUser||currentUser.must_change||busy||partnerWorkBusy||
+ if(['Обзор','Календарь','Задачи и звонки'].includes(page)||!workspaceIsLoaded()||document.hidden||workspacePolling||!currentUser||currentUser.must_change||busy||partnerWorkBusy||
     $('#modal').open||page==='Пользователи'||['INPUT','TEXTAREA','SELECT'].includes(document.activeElement.tagName))return;
  workspacePolling=true;
  try{
