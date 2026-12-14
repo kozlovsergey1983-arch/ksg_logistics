@@ -482,7 +482,7 @@ def create_app(config=None):
                 full = json.loads(row['data'])
                 task = next((c for c in full['calls'] if c['id'] == (data or {}).get('taskId') and c.get('assigneeId') == g.user['id']), None)
                 archived = {p['id'] for p in full['partners'] if p.get('archived')}
-                if task is None or not in_call_queue(task, archived) or type(data.get('done')) is not bool:
+                if task is None or task.get('workStatus') == 'cancelled' or not in_call_queue(task, archived) or type(data.get('done')) is not bool:
                     abort(403, 'Можно менять статус только своей задачи')
                 prior = dict(task)
                 task['done'] = data['done']
@@ -569,7 +569,8 @@ def create_app(config=None):
                 data['deals'] = update_deals(data['deals'], previous_data['deals'], g.user, active_users)
                 publish_search_cargo(data, previous_data, g.user)
             if 'calls' not in hidden:
-                task_transitions(data, previous_data, g.user, active_users)
+                task_transitions(data, previous_data, g.user, active_users,
+                                 {deal['id'] for deal in visible_deals(data['deals'], g.user)})
             validate_state(data)
             result = q('UPDATE workspace SET data=?,revision=revision+1 WHERE id=1 AND revision=?',
                        (json.dumps(data, ensure_ascii=False, allow_nan=False), revision))

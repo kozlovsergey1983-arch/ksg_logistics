@@ -391,3 +391,6 @@ body.ksg-mobile .mobile-brand::before{
 .deal-idle{display:inline-block;background:#fff0cc;color:#784400;margin-block:6px;font-weight:650}
 .deal-idle[hidden]{display:none}
 .overview-idle{background:#fff0cc;color:#784400}
+
+.task-form-wide{grid-column:1/-1}
+.task-form-wide summary{cursor:pointer;margin-block:8px}

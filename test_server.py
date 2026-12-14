@@ -65,6 +65,29 @@ class CRMTest(unittest.TestCase):
         restarted=create_app(self.config).test_client()
         self.login(restarted,'admin','owner-changed-test-password')
         self.assertEqual(restarted.get('/api/state').json['revision'],1)
+    def test_quick_task_without_deadline_and_deal_scope(self):
+        worker, worker_id = self.ready_member()
+        state = self.owner.get('/api/state').json
+        state['data']['deals'].extend([
+            dict(id='task-own-deal', name='Рейс исполнителя', status='Новая', assigneeId=worker_id),
+            dict(id='task-other-deal', name='Чужой рейс', status='Новая', assigneeId=''),
+        ])
+        self.assertEqual(self.write(self.owner, state).status_code, 200)
+        state = worker.get('/api/state').json
+        task = dict(id='quick-task', name='Уточнить ставку', taskType='Прочее',
+                    workStatus='working', priority='high', dealId='task-other-deal')
+        state['data']['calls'].append(task)
+        self.assertEqual(self.write(worker, state).status_code, 403)
+        task['dealId'] = 'task-own-deal'
+        saved = self.write(worker, state)
+        self.assertEqual(saved.status_code, 200, saved.json)
+        saved_state = saved.json
+        persisted = next(t for t in saved_state['data']['calls'] if t['id'] == 'quick-task')
+        self.assertEqual(persisted['createdBy'], worker_id)
+        self.assertEqual(persisted['workStatus'], 'working')
+        persisted['createdBy'] = 'somebody-else'
+        self.assertEqual(self.write(worker, saved_state).status_code, 403)
+
     def test_deal_report_and_visibility(self):
         import io
         from openpyxl import load_workbook

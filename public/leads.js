@@ -83,7 +83,7 @@ document.addEventListener('visibilitychange',updateStaffPresence);
 setInterval(updateStaffPresence,30000);
 
 function overview(root){
- const due=db.calls.filter(c=>!c.done&&c.date&&c.date<=today()&&callInQueue(c));
+ const due=db.calls.filter(c=>taskActive(c)&&c.date&&c.date<=today()&&callInQueue(c));
  root.innerHTML=heading('Обзор','Заявки и задачи на сегодня')+`<div class="stats">
   ${canOpen('leads')?`<button class="stat overview-link overview-queue" onclick="openLeadQueue('queue')"><small>Без ответственного</small><strong id="leadQueueCount">…</strong></button>
   <button class="stat overview-link overview-mine" onclick="openLeadQueue('mine')"><small>Мои заявки в работе</small><strong id="leadMineCount">…</strong></button>`:''}

@@ -90,7 +90,7 @@ def task_events(data, now):
     archived = {partner['id'] for partner in data['partners'] if partner.get('archived')}
     for task in data['calls']:
         reminder = str(task.get('reminder', ''))
-        if (task.get('done') or task.get('deletionRequested') or not task.get('assigneeId')
+        if (task.get('done') or task.get('workStatus') == 'cancelled' or task.get('deletionRequested') or not task.get('assigneeId')
                 or reminder not in ('0', '15', '60', '1440') or not in_call_queue(task, archived)):
             continue
         try:

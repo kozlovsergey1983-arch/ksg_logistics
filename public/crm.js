@@ -17,39 +17,70 @@ function options(rows, selected) {
     ).join('');
 }
 
-async function callForm(id) {
-    const task = db.calls.find(c => c.id === id) || {date: page === 'Календарь' && calendarDate || today()};
+const workTaskStatuses = [['open','Новая'],['working','В работе'],['paused','Приостановлена'],['cancelled','Отменена']];
+const workTaskPriorities = [['normal','Обычный'],['high','Высокий']];
+const taskActive = task => !task.done && task.workStatus !== 'cancelled';
+const taskWorkLabel = task => task.done ? 'Выполнена' :
+    (workTaskStatuses.find(([key]) => key === task.workStatus)?.[1] || 'Новая');
+
+async function callForm(id, {kind = '', dealId = '', quick = false} = {}) {
+    const task = db.calls.find(c => c.id === id) || {
+        date: page === 'Календарь' ? calendarDate || today() : '',
+        taskType: kind || 'Прочее', dealId, assigneeId: currentUser.id
+    };
     const actor = currentUser;
     let assignment = '';
+    let people = [];
     if (actor.role !== 'member') {
         try {
             const result = await api('/task-assignees');
             if (actor !== currentUser) return;
-            const users = result.users.map(u => [u.id, u.name]);
-            if (task.assigneeId && !users.some(([uid]) => uid === task.assigneeId)) {
-                users.push([task.assigneeId, 'Неактивный сотрудник']);
+            people = result.users.map(u => [u.id, u.name]);
+            const choices = [...people];
+            if (task.assigneeId && !choices.some(([uid]) => uid === task.assigneeId)) {
+                choices.push([task.assigneeId, 'Неактивный сотрудник']);
             }
-            assignment = `<label>Исполнитель<select name="assigneeId">${options([['', 'Не назначен'], ...users], task.assigneeId)}</select></label>`;
+            assignment = `<label>Исполнитель<select name="assigneeId">${options([['', 'Не назначен'], ...choices], task.assigneeId)}</select></label>`;
         } catch (error) {
             return toast(error.message);
         }
     }
     const partners = db.partners.filter(p => (!p.archived && !p.deletionRequested) || p.id === task.partner);
-    form(id ? 'Изменить задачу' : 'Новая задача',
-        select('taskType', 'Тип', taskTypes, id ? taskType(task) : 'Прочее') +
-        field('name', 'Что нужно сделать?', task.name, 'text', true) + field('phone', 'Телефон', task.phone, 'tel') +
-        field('date', 'Дата', task.date, 'date', true) + field('time', 'Время (Москва)', task.time || '10:00', 'time', true) +
+    const availableDeals = db.deals.map(d => [d.id, d.name]);
+    const linked = task.dealId && !availableDeals.some(([key]) => key === task.dealId);
+    if (linked) availableDeals.push([task.dealId, 'Связанная сделка']);
+    const creator = task.createdBy === actor.id ? actor.name : people.find(([key]) => key === task.createdBy)?.[1] || task.createdByName;
+    const main = field('name', 'Что нужно сделать?', task.name, 'text', true) + assignment +
+        field('date', 'Срок / дата звонка', task.date, 'date') +
+        field('time', 'Время (Москва)', task.time || (task.date ? '10:00' : ''), 'time') +
+        (kind === 'Звонок' ? field('phone', 'Телефон', task.phone, 'tel') : '');
+    const advanced = select('taskType', 'Тип', taskTypes, taskType(task)) +
+        (kind === 'Звонок' ? '' : field('phone', 'Телефон', task.phone, 'tel')) +
         field('topic', 'Тема / следующий шаг', task.topic) +
-        `<label>Контрагент<select name="partner">${options([['', 'Без привязки'], ...partners.map(p => [p.id, p.name])], task.partner)}</select></label>
-        ${assignment}<label>Повтор<select name="repeat">${options(repeatOptions, task.repeat)}</select></label>
-        <label>Напоминание<select name="reminder">${options(reminderOptions, task.reminder)}</select></label>`,
+        `<label>Приоритет<select name="priority">${options(workTaskPriorities, task.priority || 'normal')}</select></label>
+         ${task.done ? '<p>Задача выполнена</p>' : `<label>Статус<select name="workStatus">${options(workTaskStatuses, task.workStatus || 'open')}</select></label>`}
+         ${creator ? `<p>Постановщик: ${esc(creator)}</p>` : ''}
+         <label>Контрагент<select name="partner">${options([['', 'Без привязки'], ...partners.map(p => [p.id, p.name])], task.partner)}</select></label>
+         <label>Сделка<select name="dealId">${options([['', 'Без привязки'], ...availableDeals], task.dealId)}</select></label>
+         <label>Повтор<select name="repeat">${options(repeatOptions, task.repeat)}</select></label>
+         <label>Напоминание<select name="reminder">${options(reminderOptions, task.reminder)}</select></label>
+         <label class="task-form-wide">Описание<textarea name="description">${esc(task.description)}</textarea></label>
+         <label class="task-form-wide">Итог задачи или звонка<textarea name="result">${esc(task.result)}</textarea></label>`;
+    form(id ? 'Изменить задачу' : kind === 'Звонок' ? 'Запланировать звонок' : 'Новая задача',
+        main + (quick ? `<details class="task-form-wide"><summary>Дополнительные поля</summary><div class="formgrid">${advanced}</div></details>` : advanced),
         `saveCall(this,'${id || ''}')`);
 }
 
 function saveCall(form, id) {
     const value = values(form);
-    if (!value.name.trim() || !value.date || !value.time) return toast('Укажи название, дату и время');
     const previous = db.calls.find(c => c.id === id);
+    if (!value.date && (value.time || value.repeat || value.reminder)) {
+        const input = form.elements.date;
+        showFieldError(input, 'Укажи дату для времени, повтора или напоминания');
+        input.focus();
+        return;
+    }
+    if (value.date && !value.time) value.time = '10:00';
     put('calls', {...previous, ...value, id: id || uid(), done: previous?.done || false,
         assigneeId: currentUser.role === 'member' ? currentUser.id : value.assigneeId});
 }
@@ -142,9 +173,9 @@ function calendarShell() {
     const agenda = (tasksByDay.get(base) || []).map(c => `<article class="calendar-agenda-item ${calendarEventClass(c)}">
         <div class="calendar-agenda-title"><time>${esc(c.time || '')}</time><strong>${esc(c.name)}</strong></div>
         ${c.topic ? `<p>${esc(c.topic)}</p>` : ''}
-        ${c.done ? '<span class="badge">Выполнена</span>' : taskInstant(c) < Date.now() ? '<span class="badge amber">Просрочена</span>' : ''}
+        ${c.done || c.workStatus === 'cancelled' ? `<span class="badge">${taskWorkLabel(c)}</span>` : taskInstant(c) < Date.now() ? '<span class="badge amber">Просрочена</span>' : ''}
         <div class="calendar-agenda-actions"><button onclick="callForm('${c.id}')">Изменить</button>
-        <button onclick="finishCall('${c.id}')">${c.done ? 'Вернуть' : 'Готово'}</button>
+        ${c.workStatus === 'cancelled' ? '' : `<button onclick="finishCall('${c.id}')">${c.done ? 'Вернуть' : 'Готово'}</button>`}
         ${c.partner && db.partners.some(p => p.id === c.partner) ? `<button onclick="partnerForm('${c.partner}')">${esc(db.partners.find(p => p.id === c.partner).name)}</button>` : ''}</div>
         </article>`).join('');
     return `<div class="calendar-workspace">
@@ -173,7 +204,7 @@ function calendarShell() {
 const notifiedTasks = new Set();
 function taskReminders() {
     for (const task of db.calls) {
-        if (!callInQueue(task) || task.done || task.deletionRequested || task.assigneeId !== currentUser.id || !task.reminder) continue;
+        if (!callInQueue(task) || !taskActive(task) || task.deletionRequested || task.assigneeId !== currentUser.id || !task.reminder) continue;
         const key = [currentUser.id, task.id, task.date, task.time, task.reminder].join(':');
         const instant = taskInstant(task);
         if (Date.now() >= instant - Number(task.reminder) * 60000 && Date.now() <= instant + 15 * 60000 && !notifiedTasks.has(key)) {

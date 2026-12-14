@@ -83,7 +83,7 @@ def partner_transitions(data, previous, actor):
             abort(403, 'Назначение меняется отдельной кнопкой')
 
 
-def task_transitions(data, previous, user, active_users):
+def task_transitions(data, previous, user, active_users, accessible_deals):
     old = {c['id']: c for c in previous['calls']}
     member = user['role'] == 'member'
     own = user['id']
@@ -116,6 +116,17 @@ def task_transitions(data, previous, user, active_users):
         for key in ('deletionRequested', 'deletionBy', 'deletionReason', 'deletionAt', 'repeatParent'):
             if task.get(key) != prior.get(key):
                 abort(403, 'Поле изменяется сервером')
+        if prior and any(task.get(key) != prior.get(key) for key in ('createdBy', 'createdByName')):
+            abort(403, 'Постановщик задачи изменяется сервером')
+        if not prior:
+            task['createdBy'] = own
+            task['createdByName'] = user['name']
+        if task.get('dealId') and task.get('dealId') != prior.get('dealId') and task['dealId'] not in accessible_deals:
+            abort(403, 'Эта сделка недоступна')
+        if task.get('workStatus', '') not in ('', 'open', 'working', 'paused', 'cancelled'):
+            abort(400, 'Неизвестный статус задачи')
+        if task.get('priority', '') not in ('', 'normal', 'high'):
+            abort(400, 'Неизвестный приоритет задачи')
         validate_schedule(task, prior)
         next_task = repeat_task(task, prior, repeat_parents)
         if next_task and task.get('partner') not in archived and not task.get('deletionRequested'):
@@ -134,7 +145,7 @@ def validate_schedule(task, prior):
         abort(400, 'Неверный интервал напоминания')
     for field, pattern in [('date', r'\d{4}-\d{2}-\d{2}'), ('time', r'(?:[01]\d|2[0-3]):[0-5]\d')]:
         value = task.get(field, '')
-        if value != prior.get(field, '') and (not value or not re.fullmatch(pattern, value)):
+        if value != prior.get(field, '') and value and (not isinstance(value, str) or not re.fullmatch(pattern, value)):
             abort(400, 'Неверная дата или время задачи')
     if task.get('date') and (repeat or task['date'] != prior.get('date')):
         try:
@@ -143,8 +154,11 @@ def validate_schedule(task, prior):
                 scheduled + timedelta(days=REPEAT[repeat])
         except (ValueError, OverflowError):
             abort(400, 'Неверная дата задачи')
-    if repeat and not task.get('date'):
-        abort(400, 'Для повтора укажи дату')
+    if (repeat or reminder) and not task.get('date'):
+        abort(400, 'Для повтора или напоминания укажи дату')
+    if task.get('time') and not task.get('date') and (
+            task['time'] != prior.get('time') or task.get('date') != prior.get('date')):
+        abort(400, 'Для времени задачи укажи дату')
 
 
 def in_call_queue(task, archived):
@@ -154,10 +168,10 @@ def in_call_queue(task, archived):
 
 def repeat_task(task, prior, repeat_parents):
     repeat = task.get('repeat')
-    if repeat not in REPEAT or not task.get('done') or prior.get('done'):
+    if repeat not in REPEAT or not task.get('done') or prior.get('done') or task.get('workStatus') == 'cancelled':
         return None
     if task['id'] in repeat_parents:
         return None
     validate_schedule(task, prior)
     next_date = date.fromisoformat(task['date']) + timedelta(days=REPEAT[repeat])
-    return dict(task, id=str(uuid.uuid4()), date=next_date.isoformat(), done=False, repeatParent=task['id'])
+    return dict(task, id=str(uuid.uuid4()), date=next_date.isoformat(), done=False, workStatus='open', result='', repeatParent=task['id'])
