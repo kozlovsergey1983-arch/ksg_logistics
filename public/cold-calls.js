@@ -273,6 +273,14 @@ function partnerTurnPage(next){partnerPage=next;partnerRows(partnerSearchValue)}
 function updatePartnerSelection(){
  const button=$('[data-partner-move]');
  if(!button)return;
+ const selectAll=$('#partnerSelectAll');
+ if(selectAll){
+  const boxes=[...$('#partners').querySelectorAll('[data-partner-pick]')];
+  const checked=boxes.filter(box=>box.checked).length;
+  selectAll.disabled=!boxes.length;
+  selectAll.checked=boxes.length>0&&checked===boxes.length;
+  selectAll.indeterminate=checked>0&&checked<boxes.length;
+ }
  button.disabled=!partnerSelected.size;
  button.textContent='В базу обзвона ('+partnerSelected.size+')';
 }

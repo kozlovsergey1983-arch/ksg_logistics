@@ -450,3 +450,21 @@ body.ksg-mobile .mobile-brand::before{
 .sales-template summary small{color:#536575;margin-left:6px}
 .sales-template-text{white-space:pre-wrap;overflow-wrap:anywhere;margin:12px 0}
 .sales-library .cold-tabs{flex-wrap:wrap}
+
+.partner-toolbar{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin:12px 0}
+.partner-toolbar .chips{margin:0;align-items:center}
+.partner-toolbar .chips span{margin-right:8px;color:#465768}
+.partner-toolbar button[aria-pressed=true]{background:#08736f;color:#fff}
+.partner-select-page{display:flex;align-items:center;gap:8px}
+.partner-results{container-type:inline-size}
+#partners.cards{grid-template-columns:repeat(var(--partner-columns,1),minmax(0,1fr))}
+#partners.cards .partner-card{min-width:0;overflow-wrap:anywhere}
+.partners-table small{display:block}
+.partners-table .partner-pick{margin:0}
+@container (min-width:560px){#partners.cards{--partner-columns:2}}
+@container (min-width:800px){#partners.cards{--partner-columns:3}}
+@container (min-width:1060px){#partners.cards:is([data-view="4"],[data-view="5"]){--partner-columns:4}}
+@container (min-width:1320px){#partners.cards[data-view="5"]{--partner-columns:5}}
+@container (min-width:1060px){
+ #partners.cards:is([data-view="4"],[data-view="5"]) .partner-card{padding:14px}
+}
