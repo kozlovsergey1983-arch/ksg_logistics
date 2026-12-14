@@ -396,6 +396,54 @@ def create_app(config=None):
         return jsonify(staff=[dict(name=row['name'], lastSeen=row['last_seen'],
                                   online=bool(row['online'])) for row in rows])
 
+    @app.get('/api/workspace-overview')
+    def workspace_overview():
+        require_section('overview')
+        day = datetime.now(MOSCOW).date().isoformat()
+        mobile = bool(session.get('mobile_member'))
+        show_tasks = 'calls' not in restricted_collections()
+        scope = hashlib.sha256(json.dumps([
+            g.user['id'], g.user['role'], mobile, day, getattr(g, 'staff_access', None)
+        ], sort_keys=True).encode()).hexdigest()
+        with db() as q:
+            revision = q('SELECT revision FROM workspace WHERE id=1').fetchone()['revision']
+            snapshot = f'{scope}:{revision}'
+            if request.args.get('snapshot') == snapshot:
+                return jsonify(unchanged=True)
+            calls, archived = [], set()
+            if show_tasks:
+                if pool is not None:
+                    row = q("""SELECT revision, (data::jsonb->'calls')::text AS calls,
+                               (SELECT jsonb_agg(jsonb_build_array(p->>'id', p->'archived'))
+                                FROM jsonb_array_elements(data::jsonb->'partners') AS p
+                                WHERE p->'archived' IS NOT NULL)::text AS archived
+                               FROM workspace WHERE id=1""").fetchone()
+                else:
+                    row = q("""SELECT revision, json_extract(data, '$.calls') AS calls,
+                               (SELECT json_group_array(json_array(json_extract(p.value, '$.id'),
+                                        json(p.value -> '$.archived')))
+                                FROM json_each(data, '$.partners') AS p
+                                WHERE json_type(p.value, '$.archived') IS NOT NULL) AS archived
+                               FROM workspace WHERE id=1""").fetchone()
+                revision = row['revision']
+                calls = json.loads(row['calls'] or '[]')
+                archived = {partner_id for partner_id, value in json.loads(row['archived'] or '[]') if value}
+        due, reminders = [], []
+        for task in calls:
+            own = task.get('assigneeId') == g.user['id']
+            if (g.user['role'] == 'member' or mobile) and not own:
+                continue
+            if task.get('done') or task.get('workStatus') == 'cancelled' or not in_call_queue(task, archived):
+                continue
+            date = task.get('date')
+            if date and date <= day:
+                due.append(dict(name=task['name'], date=date, time=task.get('time') or ''))
+            if own and date and task.get('reminder') and not task.get('deletionRequested'):
+                reminders.append({key: task.get(key, '') for key in ('id', 'name', 'date', 'time', 'reminder')})
+        due.sort(key=lambda task: (task['date'], task['time']))
+        return jsonify(snapshot=f'{scope}:{revision}', revision=revision, taskCount=sum(task['date'] == day for task in due),
+                       due=due[:5], reminders=reminders)
+
     @app.get('/api/state')
     def state():
         hidden = restricted_collections()

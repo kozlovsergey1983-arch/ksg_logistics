@@ -108,6 +108,19 @@ function go(p){if(!canOpenPage(p))return toast('У вас нет доступа 
  if(!canOpenPage(page))page=Object.keys(staffSectionsByPage).find(canOpenPage)||'';
  renderWorkspaceNav();const app=$('#app');
  if(!page){app.innerHTML='<p class="panel">Нет доступных разделов. Обратись к администратору.</p>';return;}
+ if(!workspaceIsLoaded()&&page==='Пользователи'){app.innerHTML='<p class="panel" role="status">Загружаем пользователей…</p>';return;}
+ if(!workspaceIsLoaded()&&page!=='Обзор'&&
+    !(page==='Грузы и перевозчики'&&viewingLeads)){
+  const actor=currentUser, section=page;
+  app.innerHTML='<p class="panel" role="status">Загружаем данные…</p>';
+  ensureWorkspace().then(()=>{
+   if(currentUser===actor&&page===section&&workspaceIsLoaded())render();
+  }).catch(error=>{
+   if(currentUser===actor&&page===section)app.innerHTML=`<div class="panel"><p>${esc(error.message)}</p><button onclick="render()">Повторить</button></div>`;
+  });
+  return;
+ }
+
  if(page==='Грузы и перевозчики'){
   if(viewingLeads&&!canOpen('leads'))viewingLeads=false;
   if(cargoCalculation&&!canOpen('calculation'))cargoCalculation=false;
@@ -874,7 +887,10 @@ function dealReminderBadge(deal){
  return `<span class="badge deal-idle" data-idle-deal="${esc(deal.id)}" ${idleDealActor===currentUser.id&&idleDealIds.has(deal.id)?'':'hidden'}>Без действий 3 дня</span>`;
 }
 
-function openIdleDeals(){
+async function openIdleDeals(){
+ const actor=currentUser, section=page;
+ try{await ensureWorkspace()}catch(error){return toast(error.message)}
+ if(actor!==currentUser||section!==page||!workspaceIsLoaded())return;
  const deals=db.deals.filter(deal=>idleDealActor===currentUser.id&&idleDealIds.has(deal.id));
  show(`<h2>Сделки без движения</h2>${deals.map(deal=>`<div class="row"><div><strong>${esc(deal.name)}</strong>
   <small>${esc(dealStage(deal))}</small></div><button data-reminder-open="${esc(deal.id)}">Открыть</button></div>`).join('')
@@ -1425,7 +1441,7 @@ function callRows(limit=999){
 }
 async function finishCall(id, workStatus){const next=structuredClone(db),c=next.calls.find(x=>x.id===id);if(!c||c.workStatus==='cancelled')return;c.done=!c.done;if(workStatus)c.workStatus=workStatus;if(c.done)if(canOpen('notes'))next.notes.unshift({id:uid(),date:new Date().toISOString(),partner:c.partner||'',text:`Задача выполнена (${taskType(c)}): ${c.name}. ${c.topic||''}`});await persist(next);render()}
 function templateForm(id){let t=db.templates.find(x=>x.id===id)||{};form('Редактор шаблона',field('name','Название',t.name,'text',true)+select('type','Тип',['Звонок','Письмо'],t.type)+`<label style="grid-column:1/-1">Текст (замени поля в фигурных скобках)<textarea name="text" id="templateText" required style="min-height:300px">${esc(t.text)}</textarea></label><button type="button" onclick="copyText()">Скопировать текст</button>`,`saveTemplate(this,'${id||''}')`)}function saveTemplate(f,id){let v=values(f);if(!v.name||!v.text)return toast('Заполни название и текст');put('templates',{...v,id:id||uid()})}async function copyText(){try{await navigator.clipboard.writeText($('#templateText').value);toast('Текст скопирован')}catch{$('#templateText').select();toast('Выделено — скопируй текст вручную')}}
-function history(partner){let a=db.notes.filter(n=>!partner||n.partner===partner);return a.map(n=>`<div class="note timeline-note"><small>${new Date(n.date).toLocaleString('ru-RU',{timeZone:'Europe/Moscow'})} · ${esc(db.partners.find(p=>p.id===n.partner)?.name||'Общая заметка')}</small><div style="white-space:pre-wrap">${esc(n.text)}</div></div>`).join('')||'<p>История пока пуста</p>'}function noteForm(partner=''){if($('#modal').open)closeModal();form('Новая заметка',`<label style="grid-column:1/-1">Контрагент<select name="partner"><option value="">Общая заметка</option>${db.partners.map(p=>`<option value="${p.id}" ${partner===p.id?'selected':''}>${esc(p.name)}</option>`).join('')}</select></label><label style="grid-column:1/-1">Итог контакта / договорённости<textarea name="text" required></textarea></label>`,`put('notes',{...values(this),id:uid(),date:new Date().toISOString()})`)}function backup(){let a=document.createElement('a'),u=URL.createObjectURL(new Blob([JSON.stringify(db,null,2)],{type:'application/json'}));a.href=u;a.download='ksg-backup-'+today()+'.json';a.click();setTimeout(()=>URL.revokeObjectURL(u),5000)}async function restore(e){try{if(currentUser.role==='member')return toast('Импорт доступен администратору');const f=e.target.files[0];if(!f)return;if(f.size>4000000)throw Error('Файл должен быть меньше 4 МБ');const x=JSON.parse(await f.text());if(!['items','partners','deals','calls','notes','templates'].every(k=>Array.isArray(x[k])))throw Error('Неверный формат резервной копии');if(confirm('Заменить общую базу данными из файла? Сначала сохрани текущую базу кнопкой Экспорт.')){if(await persist(x)){render();toast('Данные импортированы')}}}catch(err){toast(err.message)}e.target.value=''}
+function history(partner){let a=db.notes.filter(n=>!partner||n.partner===partner);return a.map(n=>`<div class="note timeline-note"><small>${new Date(n.date).toLocaleString('ru-RU',{timeZone:'Europe/Moscow'})} · ${esc(db.partners.find(p=>p.id===n.partner)?.name||'Общая заметка')}</small><div style="white-space:pre-wrap">${esc(n.text)}</div></div>`).join('')||'<p>История пока пуста</p>'}function noteForm(partner=''){if($('#modal').open)closeModal();form('Новая заметка',`<label style="grid-column:1/-1">Контрагент<select name="partner"><option value="">Общая заметка</option>${db.partners.map(p=>`<option value="${p.id}" ${partner===p.id?'selected':''}>${esc(p.name)}</option>`).join('')}</select></label><label style="grid-column:1/-1">Итог контакта / договорённости<textarea name="text" required></textarea></label>`,`put('notes',{...values(this),id:uid(),date:new Date().toISOString()})`)}async function backup(){const actor=currentUser;try{await ensureWorkspace()}catch(error){return toast(error.message)}if(actor!==currentUser||!workspaceIsLoaded())return;let a=document.createElement('a'),u=URL.createObjectURL(new Blob([JSON.stringify(db,null,2)],{type:'application/json'}));a.href=u;a.download='ksg-backup-'+today()+'.json';a.click();setTimeout(()=>URL.revokeObjectURL(u),5000)}async function restore(e){try{if(currentUser.role==='member')return toast('Импорт доступен администратору');const f=e.target.files[0];if(!f)return;if(f.size>4000000)throw Error('Файл должен быть меньше 4 МБ');const actor=currentUser;const x=JSON.parse(await f.text());if(!['items','partners','deals','calls','notes','templates'].every(k=>Array.isArray(x[k])))throw Error('Неверный формат резервной копии');await ensureWorkspace();if(currentUser!==actor||!workspaceIsLoaded())return;if(confirm('Заменить общую базу данными из файла? Сначала сохрани текущую базу кнопкой Экспорт.')){if(await persist(x)){render();toast('Данные импортированы')}}}catch(err){toast(err.message)}e.target.value=''}
 
 async function archivePartner(id,archived){const p=db.partners.find(x=>x.id===id);if(!p)return;const reason=archived?prompt('Причина архивации:'):'';if(archived&&(!reason||!reason.trim()))return;const next=structuredClone(db),target=next.partners.find(x=>x.id===id);target.archived=archived;target.archiveReason=archived?reason.trim():'';if(await persist(next)){closeModal();render();toast(archived?'Перенесён в архив':'Восстановлен')}}
 function partnerDeletionInfo(p){
