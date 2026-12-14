@@ -319,17 +319,26 @@ function partnerPick(p, label='Выбрать'){
  return `<label class="partner-pick"><input type="checkbox" data-partner-pick="${esc(p.id)}"
   aria-label="Выбрать ${esc(p.name)}" ${partnerSelected.has(p.id)?'checked':''}>${esc(label)}</label>`;
 }
-function partnerTable(rows){
- const selectable=canAct('cold.move')&&partnerWorkFilter!=='archive';
- return `<div class="tablewrap"><table class="partners-table">
- <thead><tr>${selectable?'<th scope="col">Выбор</th>':''}<th scope="col">Компания</th><th scope="col">ИНН</th>
- <th scope="col">Телефон</th><th scope="col">Статус и ответственный</th><th scope="col">Действия</th></tr></thead>
- <tbody>${rows.map(p=>`<tr>${selectable?`<td>${partnerPick(p,'')}</td>`:''}
- <td><strong>${esc(p.name)}</strong><small>${esc(partnerRole(p))}</small></td>
- <td>${esc(p.inn)||'—'}</td><td>${esc(p.phone)||'—'}${p.contact?`<small>${esc(p.contact)}</small>`:''}</td>
- <td>${partnerWorkInfo(p)}${partnerDeletionInfo(p)}${p.registryStatus?`<small>${registryCheckBadge(p)}</small>`:''}</td>
- <td><div class="actions"><button onclick="partnerForm('${p.id}')">Карточка и история</button>
- ${partnerCallButton(p)}${partnerWorkControls(p)}</div>${partnerDeletionButtons(p)}</td></tr>`).join('')}</tbody></table></div>`;
+function partnerSeparatedRows(rows){
+ return `<ul class="partner-separated-list" aria-label="Контрагенты">${rows.map(p=>{
+  const pick=partnerPick(p,'');
+  const more=partnerDeletionButtons(p);
+  return `<li class="partner-separated-row">
+   <div class="partner-row-company">${pick}<div><small class="partner-row-label">Компания</small>
+    <strong>${esc(p.name)}</strong><small>${esc(partnerRole(p))}</small></div></div>
+   <div class="partner-row-contact"><small class="partner-row-label">Контакты</small>
+    <strong>${esc(p.phone)||'Телефон не указан'}</strong>
+    ${p.contact?`<small>${esc(p.contact)}</small>`:''}<small>ИНН ${esc(p.inn)||'—'}</small></div>
+   <div class="partner-row-status"><small class="partner-row-label">Статусы</small>
+    ${partnerWorkInfo(p)}${partnerDeletionInfo(p)}
+    ${p.registryStatus?`<small>${registryCheckBadge(p)}</small>`:''}</div>
+   <div class="partner-row-actions"><small class="partner-row-label">Действия</small>
+    <div class="actions"><button onclick="partnerForm('${p.id}')">Открыть</button>
+     ${partnerCallButton(p)}${partnerWorkControls(p)}</div>
+    ${more?`<details class="partner-row-more"><summary aria-label="Другие действия для ${esc(p.name)}">⋯</summary>
+      <div class="actions">${more}</div></details>`:''}</div>
+  </li>`;
+ }).join('')}</ul>`;
 }
 function renderPartnerList(root) {
  try{
@@ -390,7 +399,7 @@ function partnerRows(q=''){
  panel.classList.toggle('cards',partnerView!=='list');
  panel.dataset.view=partnerView;
  panel.innerHTML=!pageRows.length?'<div class="empty">Нет контрагентов по выбранному фильтру</div>':
-  partnerView==='list'?partnerTable(pageRows):pageRows.map(p=>`<div class="card partner-card">
+  partnerView==='list'?partnerSeparatedRows(pageRows):pageRows.map(p=>`<div class="card partner-card">
  ${partnerPick(p)}<span class="badge partner-role" data-role="${esc(partnerRole(p))}">${esc(partnerRole(p))}</span><h3>${esc(p.name)}</h3>${partnerWorkInfo(p)}${partnerDeletionInfo(p)}${p.registryStatus?`<small>${registryCheckBadge(p)}</small>`:''}<p>ИНН: ${esc(p.inn)||'не указан'}<br><span style="display:inline-flex;align-items:center;gap:8px;flex-wrap:wrap"><span>${[p.contact,p.phone].filter(Boolean).map(esc).join(' · ')}</span>${partnerCallButton(p)}</span></p><span class="badge amber">${(p.docs||[]).length} / ${docs.length} пунктов</span>${verificationSummary(p)||'<p>Результат проверки не записан</p>'}<div class="actions"><button onclick="partnerForm('${p.id}')">Карточка и история →</button>${partnerWorkControls(p)}</div>${partnerDeletionButtons(p)}</div>`).join('');
  if($('#partnerPager'))$('#partnerPager').innerHTML=companyPager(partnerPage,rows.length,'partnerTurnPage');
  for(const box of $('#partners').querySelectorAll('[data-partner-pick]')){

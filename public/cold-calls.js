@@ -37,10 +37,27 @@ document.addEventListener('click',event=>{
  const button=event.target.closest('[data-cold-copy-phone]');
  if(button)copySalesText(button.dataset.coldCopyPhone);
 });
+let coldCompanyView = 'list';
+const coldViewKey = () => 'ksg.cold-company-view.' + currentUser.id;
+function setColdCompanyView(view){
+ if(!partnerViews.some(([value])=>value===view))return;
+ coldCompanyView=view;
+ try{localStorage.setItem(coldViewKey(),view)}catch{}
+ const list=$('#coldCompanies');
+ if(list)list.dataset.view=view;
+ for(const button of $('#coldViews').querySelectorAll('button')){
+  button.setAttribute('aria-pressed',String(button.dataset.view===view));
+ }
+}
 function renderColdCalls(root) {
  if(coldActor!==currentUser.id){
   coldActor=currentUser.id;
   coldFilters={q:'',status:'',assignment:''};coldPage=1;coldSelected.clear();coldTotal=0;
+  coldCompanyView='list';
+  try{
+   const saved=localStorage.getItem(coldViewKey());
+   if(partnerViews.some(([value])=>value===saved))coldCompanyView=saved;
+  }catch{}
  }
  root.innerHTML=heading('База обзвона','Потенциальные клиенты и перевозчики.',
   `<div class="actions">${canAct('cold.edit')?addbtn('Добавить компанию','coldEdit()'):''}
@@ -52,7 +69,11 @@ function renderColdCalls(root) {
    <label>Статус<select id="coldStatus">${options([['','Все статусы'],...coldStatuses],coldFilters.status)}</select></label>
    <label>Ответственный<select id="coldAssignment">${options([['','Все доступные'],['mine','Мои компании'],
     ...(canAct('cold.view_queue')||canAct('cold.view_all')?[['queue','Без ответственного']]:[])],coldFilters.assignment)}</select></label>
-  </div><div id="coldList" aria-live="polite">Загрузка…</div></section>`;
+  </div>
+  <div class="partner-toolbar"><div id="coldViews" class="chips" role="group" aria-label="Вид базы обзвона">
+   <span>Карточек в ряду</span>${partnerViews.map(([value,label])=>`<button data-view="${value}" aria-pressed="${coldCompanyView===value}"
+     onclick="setColdCompanyView('${value}')">${label}</button>`).join('')}
+  </div></div><div id="coldList" aria-live="polite">Загрузка…</div></section>`;
  const filters = () => {
   coldFilters={q:$('#coldSearch').value,status:$('#coldStatus').value,assignment:$('#coldAssignment').value};
   coldPage=1;
@@ -78,16 +99,23 @@ async function loadColdList() {
    <button onclick="coldAssign('picked')" data-cold-picked>Назначить выбранные</button>
    <button onclick="coldAssign('filtered')" ${coldTotal?'':'disabled'}>Назначить все по фильтру (${coldTotal})</button>
    <button onclick="coldAssign('next')">Взять следующие из очереди</button></div>`:''}
-   <div class="tablewrap"><table><thead><tr>${assign?'<th scope="col">Выбор</th>':''}
-   <th scope="col">Компания</th><th scope="col">Статус</th><th scope="col">Ответственный</th><th scope="col"></th></tr></thead><tbody>
-   ${result.companies.map(c=>`<tr>${assign&&c.status==='do_not_call'?'<td></td>':assign?`<td><input type="checkbox" data-cold-select="${esc(c.id)}" aria-label="Выбрать ${esc(c.name)}" ${coldSelected.has(c.id)?'checked':''}></td>`:''}
-   <td><button class="link" onclick="coldOpen('${esc(c.id)}')">${esc(c.name)}</button>
-   ${c.city?`<small>${esc(c.city)}</small>`:''}${coldContactDetails(c)}</td>
-   <td><span class="badge ${c.status==='interest'?'green':c.status==='callback'?'amber':''}">${esc(coldLabels[c.status])}</span>
-   ${c.nextAt?`<small>${esc(c.nextAt.replace('T',' '))} МСК</small>`:''}</td>
-   <td>${esc(c.assignee?(result.people[c.assignee]||'Назначен'):'Не назначен')}</td>
-   <td>${c.status==='do_not_call'?'':partnerCallButton({...c,id:'cold_'+c.id})}</td></tr>`).join('')}
-   </tbody></table></div>${result.total?'':'<p class="help">Компаний по этим фильтрам нет.</p>'}
+   <div class="partner-results"><ul id="coldCompanies" data-view="${coldCompanyView}" class="partner-separated-list" aria-label="Компании для обзвона">
+   ${result.companies.map(c=>`<li class="partner-separated-row">
+    <div class="partner-row-company">
+     ${assign&&c.status!=='do_not_call'?`<label class="partner-pick"><input type="checkbox" data-cold-select="${esc(c.id)}"
+      aria-label="Выбрать ${esc(c.name)}" ${coldSelected.has(c.id)?'checked':''}></label>`:''}
+     <div><small class="partner-row-label">Компания</small><strong>${esc(c.name)}</strong>
+     ${c.city?`<small>${esc(c.city)}</small>`:''}</div></div>
+    <div class="partner-row-contact"><small class="partner-row-label">Контакты</small>${coldContactDetails(c)}</div>
+    <div class="partner-row-status"><small class="partner-row-label">Статус и ответственный</small>
+     <span class="badge ${c.status==='interest'?'green':c.status==='callback'?'amber':''}">${esc(coldLabels[c.status])}</span>
+     ${c.nextAt?`<small>${esc(c.nextAt.replace('T',' '))} МСК</small>`:''}
+     <small>${esc(c.assignee?(result.people[c.assignee]||'Назначен'):'Не назначен')}</small></div>
+    <div class="partner-row-actions"><small class="partner-row-label">Действия</small><div class="actions">
+     <button onclick="coldOpen('${esc(c.id)}')">Открыть</button>
+     ${c.status==='do_not_call'?'':partnerCallButton({...c,id:'cold_'+c.id})}</div></div>
+   </li>`).join('')}
+   </ul></div>${result.total?'':'<p class="help">Компаний по этим фильтрам нет.</p>'}
    ${companyPager(coldPage,result.total,'coldTurnPage')}`;
   for(const box of panel.querySelectorAll('[data-cold-select]')){
    box.onchange=()=>{if(box.checked)coldSelected.add(box.dataset.coldSelect);else coldSelected.delete(box.dataset.coldSelect);coldSelectionLabel()};
