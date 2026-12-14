@@ -17,7 +17,43 @@ async function api(path,method='GET',data){
 }
 function authCard(html){document.body.classList.add('locked');$('#authScreen').innerHTML=`<div class="authcard"><div class="authbrand">КСГ <small>РАБОЧЕЕ МЕСТО КОМАНДЫ</small></div>${html}</div>`;}
 function loginScreen(){authCard(`<h1>Вход в рабочее место</h1><p>Введи учётные данные, полученные от администратора.</p><form onsubmit="signIn(this);return false"><label>Логин<input name="login" required autocomplete="username" maxlength="100" autofocus></label><label>Пароль<input name="password" required type="password" autocomplete="current-password" maxlength="256"></label><p id="authError" role="alert"></p><button class="primary">Войти</button></form><p class="authhint">Забыл пароль? Обратись к администратору своей команды.</p>`)}
-async function boot(){try{const r=await api('/session');csrf=r.csrf;currentUser=r.user;staffAccess=r.access??null;workspaceMenuOrder=r.menuOrder??null;document.body.dataset.mobileMember=r.mobileMember?'yes':'';document.body.dataset.aiLogistics=r.aiLogistics?'enabled':'';document.body.dataset.aiWebSearch=r.aiWebSearch?'enabled':'';document.body.dataset.aiPublicTariffs=r.aiPublicTariffs?'enabled':'';document.body.dataset.aiPaidSearch=r.aiPaidSearch?'enabled':'';if(!currentUser)return loginScreen();if(currentUser.must_change)return passwordScreen(true);if(page!=='Обзор'||!canOpen('overview')||window.ksgNativePartnerCalls||new URLSearchParams(location.search).has('deal'))await ensureWorkspace();document.body.classList.remove('locked');$('#authScreen').innerHTML='';accountBar();render();updateStaffPresence();resumeNativePartnerCall();resumeLeadNotification();resumeDealReminder()}catch(e){authCard(`<h1>Нет соединения</h1><p>${esc(e.message)}</p><button onclick="boot()">Повторить</button>`)}}
+const workspaceLocationKey = () => 'ksg.workspace-location.' + currentUser.id;
+function rememberWorkspaceLocation(){
+ if(!currentUser||!page||!canOpenPage(page))return;
+ const locationState={page};
+ if(page==='Грузы и перевозчики'){
+  locationState.tab=viewingLeads?'leads':cargoCalculation?'calculation':kind;
+  if(viewingLeads)locationState.leadView=leadView;
+ }
+ if(page==='Задачи и звонки')locationState.taskView=taskView;
+ if(page==='Календарь')locationState.calendarMode=calendarMode;
+ if(page==='Шаблоны')locationState.salesGroup=salesGroup;
+ try{sessionStorage.setItem(workspaceLocationKey(),JSON.stringify(locationState))}catch{}
+}
+function restoreWorkspaceLocation(){
+ const params=new URLSearchParams(location.search);
+ if(params.has('lead')||params.has('deal')){
+  page='Обзор';
+  return;
+ }
+ let saved;
+ try{saved=JSON.parse(sessionStorage.getItem(workspaceLocationKey()))}catch{}
+ if(!saved||(!Object.hasOwn(staffSectionsByPage,saved.page)&&saved.page!=='Пользователи')||!canOpenPage(saved.page)){
+  page='Обзор';
+  return;
+ }
+ page=saved.page;
+ if(page==='Грузы и перевозчики'){
+  viewingLeads=saved.tab==='leads'&&canOpen('leads');
+  cargoCalculation=saved.tab==='calculation'&&canOpen('calculation')&&logisticsEnabled();
+  kind=saved.tab==='truck'?'truck':'cargo';
+  leadView=saved.leadView==='mine'||(saved.leadView==='all'&&canAct('leads.view_all'))?saved.leadView:'queue';
+ }
+ if(page==='Задачи и звонки')taskView=saved.taskView==='board'?'board':'list';
+ if(page==='Календарь')calendarMode=['month','week','day'].includes(saved.calendarMode)?saved.calendarMode:'month';
+ if(page==='Шаблоны'&&salesTemplateGroups.some(([key])=>key===saved.salesGroup))salesGroup=saved.salesGroup;
+}
+async function boot(){try{const r=await api('/session');csrf=r.csrf;currentUser=r.user;staffAccess=r.access??null;workspaceMenuOrder=r.menuOrder??null;document.body.dataset.mobileMember=r.mobileMember?'yes':'';document.body.dataset.aiLogistics=r.aiLogistics?'enabled':'';document.body.dataset.aiWebSearch=r.aiWebSearch?'enabled':'';document.body.dataset.aiPublicTariffs=r.aiPublicTariffs?'enabled':'';document.body.dataset.aiPaidSearch=r.aiPaidSearch?'enabled':'';if(!currentUser)return loginScreen();if(currentUser.must_change)return passwordScreen(true);restoreWorkspaceLocation();if(window.ksgNativePartnerCalls||new URLSearchParams(location.search).has('deal'))await ensureWorkspace();document.body.classList.remove('locked');$('#authScreen').innerHTML='';accountBar();if(page==='Пользователи')usersPage();else render();updateStaffPresence();resumeNativePartnerCall();resumeLeadNotification();resumeDealReminder()}catch(e){authCard(`<h1>Нет соединения</h1><p>${esc(e.message)}</p><button onclick="boot()">Повторить</button>`)}}
 async function signIn(f){const b=f.querySelector('button');b.disabled=true;try{const r=await api('/login','POST',values(f));csrf=r.csrf;currentUser=r.user;workspaceMenuOrder=r.menuOrder??null;document.body.dataset.mobileMember=r.mobileMember?'yes':'';await boot()}catch(e){$('#authError').textContent=e.message;b.disabled=false}}
 function passwordScreen(required=false){if($('#modal').open)closeModal();authCard(`<h1>${required?'Смени временный пароль':'Смена пароля'}</h1><p>Пароль от 12 символов. После смены войди заново.</p><form onsubmit="changePassword(this);return false"><label>Текущий пароль<input name="old" type="password" autocomplete="current-password" required maxlength="256"></label><label>Новый пароль<input name="password" type="password" autocomplete="new-password" minlength="12" maxlength="256" required></label><label>Повтори новый пароль<input name="confirm" type="password" autocomplete="new-password" minlength="12" maxlength="256" required></label><p id="authError" role="alert"></p><button class="primary">Сохранить пароль</button></form><button onclick="signOut()">Выйти</button>${required?'':'<button onclick="boot()">Отмена</button>'}`)}
 async function changePassword(f){const v=values(f);if(v.password!==v.confirm){showFieldError(f.elements.confirm,'Пароли не совпадают');f.elements.confirm.focus();return}const b=f.querySelector('button');b.disabled=true;try{await api('/password','POST',v);await boot();toast('Пароль изменён. Войди с новым паролем')}catch(e){$('#authError').textContent=e.message;b.disabled=false}}
@@ -148,7 +184,7 @@ setInterval(async()=>{
  }catch{ /* Keep current data; saving will report connection failures. */ }
  finally{workspacePolling=false}
 },30000);
-boot();
+document.addEventListener('DOMContentLoaded',boot,{once:true});
 
 
 function excelImportForm(){
