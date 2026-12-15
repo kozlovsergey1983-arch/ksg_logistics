@@ -358,6 +358,43 @@ class CRMTest(unittest.TestCase):
         self.assertEqual(self.post(self.owner,path,payload,'PUT').status_code,409)
         self.assertEqual(self.post(self.owner,'/api/telephony/call',{},'POST').status_code,404)
 
+    def test_carrier_routes_direction_rate_history_and_permissions(self):
+        worker, _ = self.ready_member()
+        state = self.owner.get('/api/state').json
+        state['data']['partners'].append(dict(id='route-carrier',name='Машины КСГ',
+                                              role='Перевозчик',phone='+79000000001'))
+        self.assertEqual(self.write(self.owner,state).status_code,200)
+        path = '/api/carrier-routes'
+        draft = dict(partnerId='route-carrier',origin='Москва',destination='Казань',body='Тент',
+                     rate='45000',rateKind='preliminary',vat='excluded',reliability='verified',
+                     vehicles='10',freeVehicles='2',availableFrom='2027-01-10',availableUntil='2027-01-12',
+                     reviewOn='2020-01-01',capacity='20',payment='После выгрузки',paymentDays='15')
+        self.assertEqual(self.post(worker,path,draft).status_code,403)
+        saved = self.post(self.owner,path,draft)
+        self.assertEqual(saved.status_code,200,saved.json)
+        rid = saved.json['id']
+        self.assertEqual(self.post(self.owner,path,{**draft,'origin':'  москва '}).status_code,409)
+        self.assertEqual(self.post(self.owner,path,{**draft,'origin':'Казань','destination':'Москва'}).status_code,200)
+        quote = {**draft,'revision':1,'rate':'47000','rateKind':'confirmed','vat':'included'}
+        self.assertEqual(self.post(self.owner,path+'/'+rid,quote,'PUT').status_code,200)
+        self.assertEqual(self.post(self.owner,path+'/'+rid,quote,'PUT').status_code,409)
+        result = worker.get(path+'/'+rid).json
+        self.assertEqual([row['kind'] for row in result['history']],['confirmed','preliminary'])
+        self.assertEqual(result['route']['rates']['preliminary']['amount'],'45000.00')
+        self.assertEqual(result['route']['rates']['confirmed']['amount'],'47000.00')
+        found = worker.get(path,query_string=dict(origin='Москва',destination='Казань',
+                           available='2027-01-11',due='1',rateKind='confirmed')).json
+        self.assertEqual(found['total'],1)
+        self.assertEqual(found['routes'][0]['partnerId'],'route-carrier')
+        self.assertEqual(next(row['verified'] for row in found['targets'] if row['destination']=='Казань'),1)
+        self.assertEqual(worker.get(path,query_string=dict(available='2027-01-15')).json['total'],0)
+        comparison = dict(origin='Москва', destination='Казань', capacity='20', rateKind='confirmed',
+                          compareVat='included', comparePayment='после выгрузки', compareDays='15')
+        self.assertEqual(worker.get(path,query_string=comparison).json['analytics'],
+                         dict(count=1, minimum='47000.00', maximum='47000.00', average='47000.00'))
+        self.assertIsNone(worker.get(path,query_string={**comparison,'compareDays':'10'}).json['analytics'])
+        self.assertEqual(worker.get(path,query_string={**comparison,'capacity':'21'}).json['total'],0)
+
     def test_quick_task_without_deadline_and_deal_scope(self):
         worker, worker_id = self.ready_member()
         state = self.owner.get('/api/state').json

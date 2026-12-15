@@ -14,6 +14,7 @@ function partnerTabs(active) {
  return `<div class="chips cold-tabs" role="group" aria-label="База компаний">
   ${canOpen('partners')?`<button aria-pressed="${active==='partners'}" onclick="go('Контрагенты')">Контрагенты</button>`:''}
   ${canOpen('cold')?`<button aria-pressed="${active==='cold'}" onclick="go('База обзвона')">База обзвона</button>`:''}
+  ${canOpen('partners')?`<button aria-pressed="${active==='carriers'}" onclick="go('Перевозчики по направлениям')">Перевозчики по направлениям</button>`:''}
  </div>`;
 }
 function companyPager(pageNo, total, action) {

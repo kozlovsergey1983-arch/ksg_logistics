@@ -18,6 +18,7 @@ SECTIONS = {
     'notes': 'Заметки', 'templates': 'Шаблоны',
 }
 ACTIONS = {
+    'partners.carriers_edit': ('partners', 'Редактировать направления и ставки перевозчиков'),
     'templates.edit': ('templates', 'Редактировать скрипты, возражения и сообщения'),
     'cold.view_queue': ('cold', 'Видеть очередь обзвона без ответственного'),
     'cold.view_all': ('cold', 'Видеть базу обзвона всей команды'),

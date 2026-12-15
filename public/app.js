@@ -24,7 +24,7 @@ function workspaceIcon(name){
 }
 let workspaceMenuOrder=null;
 function workspaceAdditionalSections(){
- const sections=['База обзвона','Документы','Договоры','Проверка','Календарь','Шаблоны','Заметки','Мессенджер'];
+ const sections=['База обзвона','Перевозчики по направлениям','Документы','Договоры','Проверка','Календарь','Шаблоны','Заметки','Мессенджер'];
  if(currentUser.role!=='member')sections.push('Телефония','Пользователи');
  return sections.filter(canOpenPage);
 }
@@ -109,6 +109,7 @@ function go(p){if(!canOpenPage(p))return toast('У вас нет доступа 
  rememberWorkspaceLocation();
  renderWorkspaceNav();const app=$('#app');
  if(page==='Шаблоны'){salesLibrary(app);return;}
+ if(page==='Перевозчики по направлениям'){renderCarrierRoutes(app);return;}
  if(page==='Телефония'){renderTelephony(app);return;}
  if(!page){app.innerHTML='<p class="panel">Нет доступных разделов. Обратись к администратору.</p>';return;}
  if(page==='База обзвона'||(page==='Контрагенты'&&!canOpen('partners')&&canOpen('cold'))){renderColdCalls(app);return;}
