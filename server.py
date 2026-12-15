@@ -919,7 +919,7 @@ def create_app(config=None):
                         lambda inn: dadata_suggestions(inn, 'findById/party', 'cold_registry_at'))
     register_partner_links(app, db, audit)
     register_telephony(app, db, admin, audit)
-    register_carrier_routes(app, db, audit)
+    register_carrier_routes(app, db, audit, validate_state, lambda inn: company_suggestions(inn, exact=True))
     register_sales_templates(app, db, audit)
     register_chat(app, db)
     register_ai_logistics(app, db, audit)
@@ -1129,8 +1129,15 @@ def create_app(config=None):
         query = query.strip()
         if query.isdigit() and len(query) not in (10, 12):
             abort(400, 'Для поиска по ИНН укажи 10 или 12 цифр')
+        return jsonify(companies=company_suggestions(query))
+
+    def company_suggestions(query, *, exact=False):
         method = 'findById' if query.isdigit() else 'suggest'
         suggestions = dadata_suggestions(query, method + '/party', 'company_lookup_at')
+        if exact:
+            suggestions = sorted(suggestions, key=lambda item: not (
+                isinstance(item, dict) and isinstance(item.get('data'), dict)
+                and item['data'].get('branch_type') == 'MAIN'))
         companies = []
         for item in suggestions[:10]:
             if not isinstance(item, dict) or not isinstance(item.get('data'), dict):
@@ -1152,7 +1159,7 @@ def create_app(config=None):
                     'BANKRUPT': 'Банкротство',
                 }.get(status, '') if isinstance(status, str) else ''
                 companies.append(company)
-        return jsonify(companies=companies)
+        return companies
 
     @app.post('/api/bank-lookup')
     def bank_lookup():

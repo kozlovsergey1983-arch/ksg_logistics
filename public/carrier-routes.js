@@ -275,17 +275,77 @@ function recordCarrierCall(route){
  }
 }
 
+function bindCarrierInn(editor) {
+ const input=editor.elements.carrierInn, select=editor.elements.partnerId;
+ const check=editor.querySelector('[data-carrier-inn-check]');
+ const status=editor.querySelector('[data-carrier-inn-status]');
+ const optionsBefore=[...select.options];
+ let timer, sequence=0;
+ const readInn=()=>input.value.replace(/\s/g,'');
+ const reset=()=>{
+  delete editor.dataset.companyToken;
+  select.replaceChildren(...optionsBefore);
+  select.value='';
+  select.disabled=false;
+ };
+ const lookup=async()=>{
+  clearTimeout(timer);
+  const inn=readInn();
+  if(!validInn(inn)){
+   showFieldError(input,'Введи корректный ИНН из 10 или 12 цифр');
+   input.focus();
+   return;
+  }
+  const requestId=++sequence;
+  check.disabled=true;
+  status.textContent='Проверяем ИНН в DaData…';
+  try{
+   const {company,partnerId,token}=await api('/carrier-routes/lookup','POST',{inn});
+   if(!editor.isConnected||requestId!==sequence||inn!==readInn())return;
+   reset();
+   if(partnerId&&!optionsBefore.some(option=>option.value===partnerId)){
+    select.add(new Option(company.name,partnerId));
+   }
+   if(!partnerId)select.add(new Option(company.name,'dadata'));
+   select.value=partnerId||'dadata';
+   select.disabled=true;
+   editor.dataset.companyToken=token;
+   status.textContent=[company.name,company.registryStatus||'Статус в реестре не указан',
+    company.kpp?'КПП '+company.kpp:'',company.ogrn?'ОГРН '+company.ogrn:'',company.address,
+    partnerId?'Найдена существующая карточка.':'Карточка будет создана при сохранении направления.'].filter(Boolean).join(' · ');
+  }catch(error){
+   if(editor.isConnected&&requestId===sequence)status.textContent=error.message;
+  }finally{
+   if(editor.isConnected&&requestId===sequence)check.disabled=false;
+  }
+ };
+ check.onclick=lookup;
+ input.addEventListener('input',()=>{
+  clearTimeout(timer);
+  sequence++;
+  const previous=select.value;
+  const wasChecked=Boolean(editor.dataset.companyToken);
+  reset();
+  if(!wasChecked&&!readInn())select.value=previous;
+  check.disabled=false;
+  status.textContent='';
+  if(validInn(readInn()))timer=setTimeout(lookup,650);
+ });
+}
+
 async function editCarrierRoute(id=''){
  if(!canAct('partners.carriers_edit'))return;
  try{
   const {route} = id ? await api('/carrier-routes/'+encodeURIComponent(id)) : {route:{}};
   const {partners} = id ? {partners:[{id:route.partnerId,name:route.company.name}]} : await api('/carrier-routes/partners');
-  if(!partners.length)return toast('Сначала добавь карточку контрагента с типом «Перевозчик» или «Оба»');
   const selectField=(key,label,choices,required=false)=>`<label>${label}<select name="${key}" ${required?'required':''}>${options(choices,route[key]||'')}</select></label>`;
   const numberField=(key,label,min,max)=>`<label>${label}<input name="${key}" type="number" min="${min}" max="${max}" value="${esc(route[key]??'')}"></label>`;
   const cityField=(key,label)=>`<label>${label}<input name="${key}" maxlength="150" required ${id?'readonly':''}
     value="${esc(route[key]||carrierFilters[key]||'')}"></label>`;
   coldForm(id?'Направление перевозчика':'Новое направление',
+   (id?'':`<label>ИНН перевозчика<input name="carrierInn" inputmode="numeric" maxlength="24"></label>
+   <div class="actions"><button type="button" data-carrier-inn-check>Проверить в DaData</button></div>
+   <p class="cold-wide" role="status" data-carrier-inn-status></p>`)+
    selectField('partnerId','Перевозчик',[['','Выбери компанию'],...partners.map(p=>[p.id,p.name+(p.inn?' · '+p.inn:'')])],true)+
    cityField('origin','Откуда')+cityField('destination','Куда')+
    selectField('body','Кузов',[['','Выбери кузов'],...carrierBodies.map(x=>[x,x])],true)+
@@ -299,13 +359,23 @@ async function editCarrierRoute(id=''){
    field('payment','Условия оплаты',route.payment)+numberField('paymentDays','Отсрочка, дней',0,365)+
    `<label class="cold-wide">История сотрудничества<textarea name="cooperation" maxlength="4000">${esc(route.cooperation)}</textarea></label>`,
    async editor=>{
-    for(const [key,message] of [['partnerId','Выбери перевозчика'],['origin','Укажи отправление'],
+    const companyToken=editor.dataset.companyToken||'';
+    const inn=editor.elements.carrierInn;
+    if(inn?.value.trim()&&!companyToken){
+     showFieldError(inn,'Дождись проверки в DaData или очисти ИНН, чтобы выбрать карточку вручную');
+     inn.focus();
+     return;
+    }
+    if(!companyToken&&!coldFieldCheck(editor,'partnerId','Выбери перевозчика'))return;
+    for(const [key,message] of [['origin','Укажи отправление'],
       ['destination','Укажи назначение'],['body','Выбери кузов']]){
      if(!coldFieldCheck(editor,key,message))return;
     }
     await api('/carrier-routes'+(id?'/'+encodeURIComponent(id):''),id?'PUT':'POST',
-              {...values(editor),revision:route.revision});
+              {...values(editor),partnerId:editor.elements.partnerId.value==='dadata'?'':editor.elements.partnerId.value,
+               companyToken,revision:route.revision});
     closeModal();await loadCarrierRoutes();toast('Направление сохранено');
    });
+  if(!id)bindCarrierInn($('#modal form'));
  }catch(error){toast(error.message)}
 }

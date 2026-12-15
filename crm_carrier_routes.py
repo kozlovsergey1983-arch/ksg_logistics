@@ -6,6 +6,7 @@ from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal, InvalidOperation
 
 from flask import abort, g, jsonify, request
+from itsdangerous import BadData, URLSafeTimedSerializer
 
 from crm_access import require_action, require_section
 from crm_cold_calls import new_task
@@ -153,7 +154,52 @@ def comparable_rates(routes, kind, vat, payment, payment_days, today):
                 average=str((sum(amounts) / len(amounts)).quantize(Decimal('.01'))))
 
 
-def register_carrier_routes(app, db, audit):
+def matching_carrier(partners, inn):
+    matches = [partner for partner in partners
+               if re.sub(r'\s+', '', str(partner.get('inn') or '')) == inn]
+    if len(matches) > 1:
+        abort(409,'В базе есть несколько карточек с этим ИНН. Проверь их в контрагентах')
+    if not matches:
+        return None
+    partner = matches[0]
+    if partner.get('archived') or partner.get('deletionRequested'):
+        abort(409,'Карточка с этим ИНН в архиве или помечена на удаление')
+    if partner.get('role') not in ('Перевозчик','Оба'):
+        abort(409,'ИНН уже есть в базе. Укажи тип «Оба» в существующей карточке контрагента')
+    return partner
+
+
+def valid_carrier_inn(inn):
+    if not re.fullmatch(r'[0-9]{10}|[0-9]{12}', inn):
+        return False
+    digits = list(map(int, inn))
+    checks = [(9,[2,4,10,3,5,9,4,6,8])] if len(digits)==10 else [
+        (10,[7,2,4,10,3,5,9,4,6,8]), (11,[3,7,2,4,10,3,5,9,4,6,8])]
+    return all(sum(n*w for n,w in zip(digits,weights)) % 11 % 10 == digits[index]
+               for index,weights in checks)
+
+
+def register_carrier_routes(app, db, audit, validate, lookup_company):
+    lookup_token = URLSafeTimedSerializer(app.secret_key, salt='carrier-inn-v1')
+
+    @app.post('/api/carrier-routes/lookup')
+    def lookup_carrier():
+        require_section('partners')
+        require_action('partners.carriers_edit')
+        inn = re.sub(r'\s+', '', text((request.get_json() or {}).get('inn',''),'ИНН',24,True))
+        if not valid_carrier_inn(inn):
+            abort(400,'Введи корректный ИНН из 10 или 12 цифр')
+        with db() as q:
+            state = json.loads(q('SELECT data FROM workspace WHERE id=1').fetchone()['data'])
+            partner = matching_carrier(state['partners'],inn)
+        company = next((row for row in lookup_company(inn) if row['inn']==inn),None)
+        if not company:
+            abort(404,'Компания с этим ИНН не найдена в DaData')
+        checked = datetime.now(timezone.utc).isoformat()
+        token = lookup_token.dumps(dict(user=g.user['id'], company=company, checked=checked))
+        return jsonify(company=company, partnerId=partner['id'] if partner else '', token=token)
+
+
     @app.get('/api/carrier-routes')
     def list_carrier_routes():
         require_section('partners')
@@ -301,12 +347,42 @@ def register_carrier_routes(app, db, audit):
         require_section('partners')
         require_action('partners.carriers_edit')
         payload = request.json
-        partner = text(payload.get('partnerId',''),'Перевозчик',100,True)
+        token = text(payload.get('companyToken',''),'Проверка по ИНН',8000)
+        partner = text(payload.get('partnerId',''),'Перевозчик',100,not token)
+        verified = None
+        if token:
+            try:
+                verified = lookup_token.loads(token,max_age=1800)
+            except BadData:
+                abort(400,'Срок проверки истёк или данные изменились. Проверь ИНН ещё раз')
+            if rid or verified['user'] != g.user['id']:
+                abort(400,'Проверь ИНН повторно в форме нового направления')
         data, quote = parse_route(payload)
         keys = (location_key(data['origin']),location_key(data['destination']))
         with db() as q:
             carriers = legal_carriers(q)
-            if partner not in carriers:
+            if verified:
+                workspace = q('SELECT revision,data FROM workspace WHERE id=1').fetchone()
+                state = json.loads(workspace['data'])
+                company = verified['company']
+                target = matching_carrier(state['partners'],company['inn'])
+                if partner and (not target or target['id'] != partner):
+                    abort(409,'Выбранная карточка изменилась. Проверь ИНН ещё раз')
+                if not target:
+                    target = dict(id=uuid.uuid4().hex,role='Перевозчик',name=company['name'],inn=company['inn'])
+                    state['partners'].append(target)
+                    audit(q,g.user['login'],'Добавил перевозчика по ИНН',target['id'])
+                for field in ('kpp','ogrn','address'):
+                    if company[field] and not target.get(field):
+                        target[field] = company[field]
+                if company['registryStatus'] and verified['checked'] >= (target.get('registryCheckedAt') or ''):
+                    target.update(registryStatus=company['registryStatus'],registryCheckedAt=verified['checked'])
+                validate(state)
+                if not q('UPDATE workspace SET data=?,revision=revision+1 WHERE id=1 AND revision=?',
+                         (json.dumps(state,ensure_ascii=False),workspace['revision'])).rowcount:
+                    abort(409,'Общая база изменилась. Повтори сохранение')
+                partner = target['id']
+            elif partner not in carriers:
                 abort(400,'Выбери действующую карточку перевозчика')
             expected = 0
             previous = {}
