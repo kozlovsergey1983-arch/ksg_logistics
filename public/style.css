@@ -510,3 +510,10 @@ body.ksg-mobile .mobile-brand::before{
 @container(min-width:800px){#coldCompanies{--partner-columns:3}}
 @container(min-width:1060px){#coldCompanies:is([data-view="4"],[data-view="5"]){--partner-columns:4}}
 @container(min-width:1320px){#coldCompanies[data-view="5"]{--partner-columns:5}}
+
+.carrier-table small{display:block;color:#465768}
+.carrier-table td{vertical-align:top}
+.carrier-table td .actions{justify-content:flex-start}
+.carrier-notes{white-space:pre-wrap;overflow-wrap:anywhere}
+#carrierFilters{margin-bottom:16px}
+#carrierTargets{margin-bottom:16px}

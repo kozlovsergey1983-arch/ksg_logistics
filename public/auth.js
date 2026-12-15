@@ -3,7 +3,7 @@ const roles={owner:'Главный администратор',admin:'Админ
 let staffAccess=null;
 const staffSectionsByPage={
  'Обзор':['overview'], 'Грузы и перевозчики':['cargo','leads','calculation'],
- 'Сделки':['deals'], 'Контрагенты':['partners','cold'], 'База обзвона':['cold'], 'Проверка':['verification'],
+ 'Сделки':['deals'], 'Контрагенты':['partners','cold'], 'База обзвона':['cold'], 'Перевозчики по направлениям':['partners'], 'Проверка':['verification'],
  'Задачи и звонки':['tasks'], 'Календарь':['calendar'], 'Документы':['documents'],
  'Договоры':['contracts'], 'Мессенджер':['chat'], 'Заметки':['notes'], 'Шаблоны':['templates'],
 };
