@@ -368,7 +368,7 @@ class CRMTest(unittest.TestCase):
         draft = dict(partnerId='route-carrier',origin='Москва',destination='Казань',body='Тент',
                      rate='45000',rateKind='preliminary',vat='excluded',reliability='verified',
                      vehicles='10',freeVehicles='2',availableFrom='2027-01-10',availableUntil='2027-01-12',
-                     reviewOn='2020-01-01',paymentDays='15')
+                     reviewOn='2020-01-01',capacity='20',payment='После выгрузки',paymentDays='15')
         self.assertEqual(self.post(worker,path,draft).status_code,403)
         saved = self.post(self.owner,path,draft)
         self.assertEqual(saved.status_code,200,saved.json)
@@ -388,6 +388,12 @@ class CRMTest(unittest.TestCase):
         self.assertEqual(found['routes'][0]['partnerId'],'route-carrier')
         self.assertEqual(next(row['verified'] for row in found['targets'] if row['destination']=='Казань'),1)
         self.assertEqual(worker.get(path,query_string=dict(available='2027-01-15')).json['total'],0)
+        comparison = dict(origin='Москва', destination='Казань', capacity='20', rateKind='confirmed',
+                          compareVat='included', comparePayment='после выгрузки', compareDays='15')
+        self.assertEqual(worker.get(path,query_string=comparison).json['analytics'],
+                         dict(count=1, minimum='47000.00', maximum='47000.00', average='47000.00'))
+        self.assertIsNone(worker.get(path,query_string={**comparison,'compareDays':'10'}).json['analytics'])
+        self.assertEqual(worker.get(path,query_string={**comparison,'capacity':'21'}).json['total'],0)
 
     def test_quick_task_without_deadline_and_deal_scope(self):
         worker, worker_id = self.ready_member()

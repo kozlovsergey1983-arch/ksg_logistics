@@ -3,7 +3,7 @@ const carrierFleet=[['','Не указан'],['own','Собственный'],['
 const carrierReliability=[['','Не указана'],['new','Новый'],['verified','Проверенный'],['attention','Требует внимания']];
 const carrierRateKinds=[['preliminary','Предварительная'],['confirmed','Подтверждённая']];
 const carrierVat=[['unknown','Не указан'],['included','С НДС'],['excluded','Без НДС']];
-let carrierFilters={origin:'',destination:'',q:'',body:'',available:'',rateKind:'',due:''};
+let carrierFilters={origin:'',destination:'',q:'',body:'',available:'',rateKind:'',due:'',capacity:'',compareVat:'',comparePayment:'',compareDays:''};
 let carrierPage=1, carrierRequest=0, carrierActor='', carrierTab='directory', carrierDetail='';
 const carrierTabs=[['directory','База перевозчиков'],['directions','По направлениям'],['rates','История ставок'],['review','Актуализация']];
 
@@ -16,7 +16,7 @@ function carrierQuote(quote){
 function renderCarrierRoutes(root){
  if(carrierActor!==currentUser.id){
   carrierActor=currentUser.id;carrierPage=1;carrierTab='directory';carrierDetail='';
-  carrierFilters={origin:'',destination:'',q:'',body:'',available:'',rateKind:'',due:''};
+  carrierFilters={origin:'',destination:'',q:'',body:'',available:'',rateKind:'',due:'',capacity:'',compareVat:'',comparePayment:'',compareDays:''};
  }
  root.innerHTML=heading('База перевозчиков','Подбор транспорта, доступность и история ставок',
   canAct('partners.carriers_edit')?addbtn('Добавить направление','editCarrierRoute()'):'')+
@@ -30,11 +30,16 @@ function renderCarrierRoutes(root){
      ${field('origin','Откуда',carrierFilters.origin)}${field('destination','Куда',carrierFilters.destination)}
      ${field('q','Компания, ИНН, контакт или телефон',carrierFilters.q)}
      <label>Кузов<select name="body">${options([['','Любой кузов'],...carrierBodies.map(x=>[x,x])],carrierFilters.body)}</select></label>
+     ${field('capacity','Минимальный тоннаж',carrierFilters.capacity)}
      ${field('available','Свободные машины на дату',carrierFilters.available,'date')}
      <label>Сравнить по ставке<select name="rateKind">${options([['','Все ставки'],...carrierRateKinds],carrierFilters.rateKind)}</select></label>
+     <label>НДС для анализа<select name="compareVat">${options([['','Выбрать'],...carrierVat.slice(1)],carrierFilters.compareVat)}</select></label>
+     ${field('comparePayment','Условия оплаты для анализа',carrierFilters.comparePayment)}
+     ${field('compareDays','Отсрочка в днях для анализа',carrierFilters.compareDays,'number')}
      <label class="partner-select-page"><input type="checkbox" name="due" value="1" ${carrierFilters.due?'checked':''}>Пора актуализировать</label>
      <div class="actions"><button type="button" id="reverseCarrierRoute">Развернуть маршрут</button>
-     <button class="primary">Применить фильтры</button></div>
+     <button class="primary">Применить фильтры</button>
+     ${logisticsEnabled()?'<button type="button" id="carrierTripCalculation">Открыть расчёт рейса</button>':''}</div>
     </form>
     </section>
     <div class="carrier-overview" id="carrierOverview"></div>
@@ -57,6 +62,19 @@ function renderCarrierRoutes(root){
   const origin=form.elements.origin, destination=form.elements.destination;
   [origin.value,destination.value]=[destination.value,origin.value];form.requestSubmit();
  };
+ const calculation=$('#carrierTripCalculation');
+ if(calculation)calculation.onclick=()=>{
+  const filters=values(form);
+  go('Грузы и перевозчики');
+  setCargoTab('calculation');
+  const trip=$('#logisticsForm');
+  if(!trip)return;
+  for(const [name,value] of Object.entries({
+   from:filters.origin,to:filters.destination,weight:filters.capacity,body:filters.body,loadingDate:filters.available
+  })){
+   if(value)trip.elements[name].value=value;
+  }
+ };
  loadCarrierRoutes();
 }
 function carrierTurnPage(pageNumber){carrierPage=pageNumber;loadCarrierRoutes()}
@@ -67,7 +85,7 @@ async function loadCarrierRoutes(){
  const actor=currentUser;
  panel.textContent='Загрузка…';
  try{
-  const {routes,total,page:returnedPage,targets}=await api('/carrier-routes?'+new URLSearchParams({...carrierFilters,page:carrierPage}));
+  const {routes,total,page:returnedPage,targets,analytics}=await api('/carrier-routes?'+new URLSearchParams({...carrierFilters,page:carrierPage}));
   if(seq!==carrierRequest||!panel.isConnected||actor!==currentUser)return;
   carrierPage=returnedPage;
   const visibleCarriers=new Set(routes.map(route=>route.partnerId)).size;
@@ -80,6 +98,15 @@ async function loadCarrierRoutes(){
    ['Свободных машин на странице',chosen?free:'—'],['На актуализацию на странице',routes.filter(route=>route.needsReview).length]];
   $('#carrierOverview').innerHTML=metrics.map(([label,value])=>
    `<article class="panel carrier-metric"><small>${label}</small><strong>${value}</strong></article>`).join('');
+
+  if(analytics){
+   const values=[['Средняя ставка',money(analytics.average)],['Диапазон ставок',money(analytics.minimum)+' — '+money(analytics.maximum)],
+    ['Предложения собственной базы за 30 дней',analytics.count]];
+   $('#carrierOverview').insertAdjacentHTML('beforeend',values.map(([label,value])=>
+    `<article class="panel carrier-metric"><small>${label}</small><strong>${esc(value)}</strong></article>`).join(''));
+  }else if(carrierFilters.compareVat){
+   $('#carrierOverview').insertAdjacentHTML('beforeend','<p class="muted">Для анализа выберите одно направление, кузов, тоннаж, тип ставки и условия оплаты. Учитываются сопоставимые ставки за последние 30 дней.</p>');
+  }
 
   const targetPanel=$('#carrierTargets');
   targetPanel.innerHTML=targets.map((target,index)=>`<button type="button" data-carrier-target="${index}">

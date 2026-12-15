@@ -1,7 +1,7 @@
 """Directional carrier directory backed by existing partner cards."""
 import json
 import uuid
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal, InvalidOperation
 
 from flask import abort, g, jsonify, request
@@ -123,6 +123,26 @@ def parse_route(payload):
     return data, quote
 
 
+def comparable_rates(routes, kind, vat, payment, payment_days, today):
+    """Compare fresh quotes for one direction, body type, payload and payment terms."""
+    profiles = {(location_key(r['origin']), location_key(r['destination']),
+                 r['body'], r['capacity']) for r in routes}
+    if len(profiles) != 1 or not next(iter(profiles))[3] or kind not in RATE_KINDS:
+        return None
+    cutoff = (date.fromisoformat(today) - timedelta(days=30)).isoformat()
+    amounts = []
+    for route in routes:
+        quote = route['rates'].get(kind)
+        if (quote and cutoff <= quote.get('quotedOn', '') <= today
+                and quote['vat'] == vat and quote['paymentDays'] == payment_days
+                and location_key(quote['payment']) == payment):
+            amounts.append(Decimal(quote['amount']))
+    if not amounts:
+        return None
+    return dict(count=len(amounts), minimum=str(min(amounts)), maximum=str(max(amounts)),
+                average=str((sum(amounts) / len(amounts)).quantize(Decimal('.01'))))
+
+
 def register_carrier_routes(app, db, audit):
     @app.get('/api/carrier-routes')
     def list_carrier_routes():
@@ -134,6 +154,10 @@ def register_carrier_routes(app, db, audit):
         available = date_value(request.args.get('available',''),'Доступен на')
         body = request.args.get('body','')
         rate_kind = request.args.get('rateKind','')
+        capacity = decimal_value(request.args.get('capacity',''),'Тоннаж',1000)
+        vat = request.args.get('compareVat','')
+        payment = location_key(request.args.get('comparePayment',''))
+        payment_days = request.args.get('compareDays',type=int)
         reminders = request.args.get('due') == '1'
         with db() as q:
             carriers = legal_carriers(q)
@@ -145,6 +169,8 @@ def register_carrier_routes(app, db, audit):
             if (origin and origin not in row['origin_key']) or (destination and destination not in row['destination_key']):
                 continue
             record = route_record(row,carriers,today)
+            if capacity and (not record['capacity'] or Decimal(record['capacity'])<Decimal(capacity)):
+                continue
             if body and record['body']!=body or reminders and not record['needsReview']:
                 continue
             if available and not (record['availableFrom']<=available<=record['availableUntil']
@@ -166,7 +192,11 @@ def register_carrier_routes(app, db, audit):
                         and carriers[row['partner_id']].get('phone')})
             targets.append(dict(origin=start,destination=end,verified=count,target=20))
         page = max(1,min(request.args.get('page',1,type=int),max(1,(len(result)+39)//40)))
-        return jsonify(routes=result[(page-1)*40:page*40],total=len(result),page=page,targets=targets)
+        analytics = (comparable_rates(result, rate_kind, vat, payment, payment_days, today)
+                     if origin and destination and vat in ('included','excluded') and payment
+                     and payment_days is not None and 0 <= payment_days <= 365 else None)
+        return jsonify(routes=result[(page-1)*40:page*40],total=len(result),page=page,
+                       targets=targets,analytics=analytics)
 
     @app.get('/api/carrier-routes/partners')
     def list_route_partners():
@@ -214,8 +244,10 @@ def register_carrier_routes(app, db, audit):
                 if keys!=(old['origin_key'],old['destination_key']):
                     abort(400,'Для другой пары городов создай отдельное направление')
             data['rates'] = dict(previous.get('rates',{}))
-            if quote and data['rates'].get(quote['kind']) == quote:
-                quote = None
+            if quote:
+                quote['quotedOn'] = datetime.now(MOSCOW).date().isoformat()
+                if data['rates'].get(quote['kind']) == quote:
+                    quote = None
             if quote:
                 data['rates'][quote['kind']] = quote
             encoded = json.dumps(data,ensure_ascii=False)
