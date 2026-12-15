@@ -160,7 +160,8 @@ def create_app(config=None):
                 seed = json.loads((ROOT / 'seed.json').read_text())
                 q('INSERT INTO workspace VALUES (1,0,?)', (json.dumps(seed, ensure_ascii=False),))
                 seed_sales_templates(q, seed, initial=True)
-            workspace = json.loads(q('SELECT data FROM workspace WHERE id=1').fetchone()['data'])
+            lock = ' FOR UPDATE' if app.config['DATABASE_URL'] else ''
+            workspace = json.loads(q('SELECT data FROM workspace WHERE id=1'+lock).fetchone()['data'])
             seed_sales_templates(q, workspace)
             known = {row['deal_id'] for row in q('SELECT deal_id FROM deal_activity').fetchall()}
             now = int(time.time())

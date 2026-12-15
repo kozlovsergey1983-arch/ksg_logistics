@@ -2,6 +2,10 @@ const carrierBodies=['Тент','Изотерм','Рефрижератор'];
 const carrierFleet=[['','Не указан'],['own','Собственный'],['hired','Привлечённый'],['mixed','Смешанный']];
 const carrierReliability=[['','Не указана'],['new','Новый'],['verified','Проверенный'],['attention','Требует внимания']];
 const carrierRateKinds=[['preliminary','Предварительная'],['confirmed','Подтверждённая']];
+const carrierCallResults=[['reached','Поговорили'],['no_answer','Не дозвонились'],
+ ['callback','Перезвонить'],['declined','Отказ']];
+const carrierStages=[['candidate','Кандидат'],['contact_confirmed','Контакт подтверждён'],
+ ['documents_checked','Документы проверены'],['proven','Проверен практикой']];
 const carrierVat=[['unknown','Не указан'],['included','С НДС'],['excluded','Без НДС']];
 let carrierFilters={origin:'',destination:'',q:'',body:'',available:'',rateKind:'',due:'',capacity:'',compareVat:'',comparePayment:'',compareDays:''};
 let carrierPage=1, carrierRequest=0, carrierActor='', carrierTab='directory', carrierDetail='';
@@ -183,7 +187,7 @@ async function showCarrierRoute(id){
  if(!panel)return;
  carrierDetail=id;panel.hidden=false;panel.textContent='Загрузка направления…';
  try{
-  const {route,history}=await api('/carrier-routes/'+encodeURIComponent(id));
+  const {route,history,calls,stage}=await api('/carrier-routes/'+encodeURIComponent(id));
   if(!panel.isConnected||actor!==currentUser||carrierDetail!==id)return;
   panel.innerHTML=`<section class="panel">
    <h2>История ставок</h2><p>${esc(route.origin)} → ${esc(route.destination)}</p>
@@ -196,6 +200,7 @@ async function showCarrierRoute(id){
     '<p class="help">Ставки пока не добавлены.</p>'}
    </section>
    <section class="panel"><h2>Карточка перевозчика</h2><h3>${esc(route.company.name)}</h3>
+   <span class="badge">${esc(Object.fromEntries(carrierStages)[stage])}</span>
    <p>ИНН ${esc(route.company.inn)||'—'}</p>
    <p>${[route.company.contact,route.company.phone].filter(Boolean).map(esc).join(' · ')}</p>
    <p>${[Object.fromEntries(carrierFleet)[route.fleet],route.body,route.capacity?route.capacity+' т':'',
@@ -203,12 +208,73 @@ async function showCarrierRoute(id){
    ${route.cooperation?`<p class="carrier-notes">${esc(route.cooperation)}</p>`:''}
    ${route.checkedOn?`<small>Актуально на ${esc(route.checkedOn)}</small>`:''}
    <div class="actions"><button onclick="openCarrierPartner('${esc(route.partnerId)}')">Карточка перевозчика</button>
-    ${canAct('partners.carriers_edit')?`<button onclick="editCarrierRoute('${esc(id)}')">Изменить направление или добавить ставку</button>`:''}</div></section>`;
+    ${canAct('partners.carriers_call')?'<button type="button" data-carrier-record-call>Записать звонок</button>':''}
+    ${canOpen('templates')?'<button type="button" data-carrier-checklist>Чек-лист звонка</button>':''}
+    ${canAct('partners.carriers_edit')?`<button onclick="editCarrierRoute('${esc(id)}')">Изменить направление или добавить ставку</button>`:''}</div>
+   <details><summary>История звонков (${calls.length})</summary>
+   ${calls.map(call=>`<div class="row"><div><strong>${esc(Object.fromEntries(carrierCallResults)[call.result])}</strong>
+   <small>${esc(new Date(call.created).toLocaleString('ru-RU',{timeZone:'Europe/Moscow'}))} · ${esc(call.actor)}</small>
+   ${[call.source,call.frequency,call.leadTime,call.notes].filter(Boolean).map(value=>`<p>${esc(value)}</p>`).join('')}
+   ${call.nextOn?`<p>Следующий контакт ${esc(call.nextOn)} · ${esc(call.nextTime)} МСК</p>`:''}</div></div>`).join('')}
+   </details></section>`;
+   const recordButton=panel.querySelector('[data-carrier-record-call]');
+   const checklistButton=panel.querySelector('[data-carrier-checklist]');
+   if(recordButton)recordButton.onclick=()=>recordCarrierCall(route);
+   if(checklistButton)checklistButton.onclick=showCarrierChecklist;
    const chart=panel.querySelector('canvas'), kind=panel.querySelector('[data-carrier-series]');
    kind.onchange=()=>carrierRateChart(chart,history,kind.value);
    kind.onchange();
  }catch(error){if(panel.isConnected&&carrierDetail===id)panel.textContent=error.message}
 }
+async function showCarrierChecklist(){
+ try{
+  const {templates}=await api('/templates');
+  const template=templates.find(item=>item.id==='ksg-carrier-call-checklist');
+  if(!template)return toast('Чек-лист не найден в шаблонах');
+  show(`<h2>${esc(template.name)}</h2><p class="carrier-notes">${esc(template.text)}</p>
+   <button type="button" onclick="closeModal()">Закрыть</button>`);
+ }catch(error){toast(error.message)}
+}
+
+function recordCarrierCall(route){
+ const id=uid().replaceAll('-','');
+ const canSchedule=canOpen('tasks');
+ const results=carrierCallResults.filter(([value])=>value!=='callback'||canSchedule);
+ coldForm('Результат звонка перевозчику',
+  `<p class="cold-wide">${esc(route.company.name)} · ${esc(route.origin)} → ${esc(route.destination)}</p>
+   <label>Итог звонка <select name="result" required>${options([['','Выбери итог'],...results],'')}</select></label>
+   ${canSchedule?`<label>Дата следующего контакта
+     <input type="date" name="nextOn" min="${today()}"></label>
+     <label data-carrier-call-time hidden>Время (Москва)<input type="time" name="nextTime" value="10:00" disabled></label>`:''}
+   <label class="cold-wide">Комментарий<textarea name="notes" maxlength="4000"></textarea></label>
+   <details class="cold-wide"><summary>Сведения о перевозчике</summary><div class="formgrid">
+   <label>Статус перевозчика<select name="stage">${options([['','Оставить текущий'],...carrierStages],'')}</select></label>
+   ${field('source','Источник контакта')}${field('frequency','Частота рейсов')}
+   ${field('leadTime','За сколько согласовывать загрузку')}</div></details>`,async editor=>{
+   if(!coldFieldCheck(editor,'result','Выбери итог звонка'))return;
+   const payload=values(editor);
+   if(payload.result==='callback'&&!coldFieldCheck(editor,'nextOn','Укажи дату следующего контакта'))return;
+   if(payload.nextOn && payload.nextOn<today()){
+    showFieldError(editor.elements.nextOn,'Укажи дату не раньше сегодняшнего дня');
+    editor.elements.nextOn.focus();
+    return;
+   }
+   await api('/carrier-routes/'+encodeURIComponent(route.id)+'/calls','POST',{...payload,id});
+   closeModal();
+   await showCarrierRoute(route.id);
+   toast(payload.nextOn?'Звонок записан. Задача на повторный звонок создана':'Звонок записан');
+  });
+ if(canSchedule){
+  const editor=$('#modal form'), date=editor.elements.nextOn, time=editor.elements.nextTime;
+  const update=()=>{
+   date.required=editor.elements.result.value==='callback';
+   time.disabled=!date.value;
+   editor.querySelector('[data-carrier-call-time]').hidden=time.disabled;
+  };
+  editor.addEventListener('change',update);
+ }
+}
+
 async function editCarrierRoute(id=''){
  if(!canAct('partners.carriers_edit'))return;
  try{

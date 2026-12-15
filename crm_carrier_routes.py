@@ -1,5 +1,6 @@
 """Directional carrier directory backed by existing partner cards."""
 import json
+import re
 import uuid
 from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal, InvalidOperation
@@ -7,6 +8,7 @@ from decimal import Decimal, InvalidOperation
 from flask import abort, g, jsonify, request
 
 from crm_access import require_action, require_section
+from crm_cold_calls import new_task
 from crm_workspace import MOSCOW
 
 CARRIER_ROUTE_SCHEMA = [
@@ -19,11 +21,19 @@ CARRIER_ROUTE_SCHEMA = [
         id TEXT PRIMARY KEY, route_id TEXT NOT NULL REFERENCES carrier_routes(id) ON DELETE CASCADE,
         revision INTEGER NOT NULL, created TEXT NOT NULL, actor TEXT NOT NULL, data TEXT NOT NULL
     )""",
+    """CREATE TABLE IF NOT EXISTS carrier_route_calls (
+        id TEXT PRIMARY KEY, route_id TEXT NOT NULL REFERENCES carrier_routes(id) ON DELETE CASCADE,
+        partner_id TEXT NOT NULL, created TEXT NOT NULL, actor TEXT NOT NULL, data TEXT NOT NULL
+    )""",
+    "CREATE INDEX IF NOT EXISTS carrier_calls_route ON carrier_route_calls(route_id,created)",
+    "CREATE INDEX IF NOT EXISTS carrier_calls_partner ON carrier_route_calls(partner_id,created)",
     "CREATE INDEX IF NOT EXISTS carrier_rates_route ON carrier_route_rates(route_id,revision)",
 ]
 STARTER_ROUTES = [('Москва', city) for city in ('Екатеринбург','Казань','Санкт-Петербург','Краснодар','Нижний Новгород')]
 BODIES = ('Тент','Изотерм','Рефрижератор')
 RATE_KINDS = ('preliminary','confirmed')
+CALL_RESULTS = ('reached','no_answer','callback','declined')
+CARRIER_STAGES = ('candidate','contact_confirmed','documents_checked','proven')
 
 
 def legal_carriers(q):
@@ -215,8 +225,75 @@ def register_carrier_routes(app, db, audit):
             row = read_route(q,rid,carriers)
             rates = q('SELECT created,actor,data FROM carrier_route_rates WHERE route_id=? ORDER BY revision DESC',
                       (rid,)).fetchall()
+            calls = q('SELECT created,actor,data FROM carrier_route_calls WHERE route_id=? '
+                      'ORDER BY created DESC,id DESC LIMIT 50', (rid,)).fetchall()
+            stage = 'candidate'
+            for entry in q('SELECT data FROM carrier_route_calls WHERE partner_id=? ORDER BY created DESC,id DESC',
+                           (row['partner_id'],)):
+                recorded = json.loads(entry['data']).get('stage')
+                if recorded:
+                    stage = recorded
+                    break
         return jsonify(route=route_record(row,carriers,datetime.now(MOSCOW).date().isoformat()),
-                       history=[dict(created=r['created'],actor=r['actor'],**json.loads(r['data'])) for r in rates])
+                       history=[dict(created=r['created'],actor=r['actor'],**json.loads(r['data'])) for r in rates],
+                       calls=[dict(created=r['created'],actor=r['actor'],**json.loads(r['data'])) for r in calls],
+                       stage=stage)
+
+    @app.post('/api/carrier-routes/<rid>/calls')
+    def save_carrier_call(rid):
+        require_section('partners')
+        require_action('partners.carriers_call')
+        payload = request.json
+        if not isinstance(payload, dict):
+            abort(400,'Проверь данные звонка')
+        call_id = text(payload.get('id',''),'Идентификатор',36,True)
+        if not re.fullmatch(r'[a-f0-9]{32}', call_id):
+            abort(400,'Проверь идентификатор звонка')
+        result = payload.get('result')
+        stage = payload.get('stage','')
+        if result not in CALL_RESULTS or (stage and stage not in CARRIER_STAGES):
+            abort(400,'Проверь результат и статус перевозчика')
+        today = datetime.now(MOSCOW).date().isoformat()
+        next_on = date_value(payload.get('nextOn',''),'Следующий контакт')
+        if (result == 'callback' and not next_on) or (next_on and next_on < today):
+            abort(400,'Укажи дату следующего контакта не раньше сегодняшнего дня')
+        next_time = text(payload.get('nextTime',''),'Время звонка',5) or '10:00'
+        if not re.fullmatch(r'(?:[01][0-9]|2[0-3]):[0-5][0-9]',next_time):
+            abort(400,'Укажи время звонка')
+        if next_on:
+            require_section('tasks')
+        entry = dict(result=result, stage=stage, nextOn=next_on, nextTime=next_time if next_on else '',
+                     source=text(payload.get('source',''),'Источник'),
+                     frequency=text(payload.get('frequency',''),'Частота рейсов'),
+                     leadTime=text(payload.get('leadTime',''),'Срок согласования'),
+                     notes=text(payload.get('notes',''),'Договорённости',4000))
+        with db() as q:
+            carriers = legal_carriers(q)
+            row = read_route(q,rid,carriers)
+            partner_id = row['partner_id']
+            created = datetime.now(timezone.utc).isoformat()
+            inserted = q('INSERT INTO carrier_route_calls VALUES (?,?,?,?,?,?) ON CONFLICT(id) DO NOTHING',
+                         (call_id,rid,partner_id,created,g.user['name'],json.dumps(entry,ensure_ascii=False)))
+            if not inserted.rowcount:
+                if q('SELECT id FROM carrier_route_calls WHERE id=? AND route_id=?',(call_id,rid)).fetchone():
+                    return jsonify(id=call_id)
+                abort(409,'Не удалось сохранить звонок. Открой форму заново')
+            if next_on:
+                workspace = q('SELECT revision,data FROM workspace WHERE id=1').fetchone()
+                state = json.loads(workspace['data'])
+                partner = carriers[partner_id]
+                route = json.loads(row['data'])
+                task = new_task(g.user,g.user['id'],next_on,next_time,
+                                f"Перезвонить перевозчику {partner['name']}"[:200],
+                                partnerId=partner_id, phone=partner.get('phone',''), reminder='0',
+                                topic=f"{route['origin']} → {route['destination']}"[:250])
+                task['taskType'] = 'Звонок'
+                state['calls'].append(task)
+                if not q('UPDATE workspace SET data=?,revision=revision+1 WHERE id=1 AND revision=?',
+                         (json.dumps(state,ensure_ascii=False),workspace['revision'])).rowcount:
+                    abort(409,'Общая база изменилась. Повтори сохранение')
+            audit(q,g.user['login'],'Результат звонка перевозчику',rid)
+        return jsonify(id=call_id)
 
     @app.post('/api/carrier-routes')
     @app.put('/api/carrier-routes/<rid>')
