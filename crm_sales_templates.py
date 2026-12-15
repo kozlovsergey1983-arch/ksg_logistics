@@ -14,15 +14,32 @@ SALES_TEMPLATE_SCHEMA = [
 KINDS = ('Звонок', 'Письмо', 'Возражение', 'Сообщение', 'Памятка')
 
 
+def neutral_template_text(value):
+    value = re.sub(r'Меня зовут Сергей,\s*', 'Это ', value, flags=re.I)
+    value = re.sub(r'Сергей,\s*(?=(?:компания|транспорт|ООО|«))', 'Это ', value, flags=re.I)
+    return re.sub(r'(?<![\w-])Серге(?:й|я|ю|ем|е)(?![\w-])', '[имя сотрудника]', value, flags=re.I)
+
+
 def seed_sales_templates(q, state, *, initial=False):
-    if not q("INSERT INTO template_seeds VALUES ('ksg-sales-v1') ON CONFLICT DO NOTHING").rowcount:
+    if not q("INSERT INTO template_seeds VALUES ('ksg-sales-carrier-checklist-v1') ON CONFLICT DO NOTHING").rowcount:
         return
     records = json.loads(Path(__file__).with_name('sales-templates.json').read_text(encoding='utf-8'))
     ids = {row['id'] for row in state['templates']}
-    missing = [row for row in records if row['id'] not in ids]
-    if missing:
+    first_seed = q("INSERT INTO template_seeds VALUES ('ksg-sales-v1') ON CONFLICT DO NOTHING").rowcount
+    missing = [row for row in records if row['id'] not in ids and
+               (first_seed or row['id'] == 'ksg-carrier-call-checklist')]
+    changed = bool(missing)
+    for row in state['templates']:
+        for field in ('name', 'text'):
+            old = row.get(field, '')
+            neutral = neutral_template_text(old)
+            if old != neutral:
+                row[field] = neutral
+                changed = True
+    if changed:
         state['templates'].extend(missing)
-        q("UPDATE workspace SET data=?,revision=revision+? WHERE id=1", (json.dumps(state,ensure_ascii=False), int(not initial)))
+        q("UPDATE workspace SET data=?,revision=revision+? WHERE id=1",
+          (json.dumps(state, ensure_ascii=False), int(not initial)))
 
 
 def register_sales_templates(app, db, audit):

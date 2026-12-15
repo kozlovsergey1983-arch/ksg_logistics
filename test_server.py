@@ -295,6 +295,8 @@ class CRMTest(unittest.TestCase):
         path = '/api/templates'
         initial = self.owner.get(path).json
         objections = [card for card in initial['templates'] if card['type']=='Возражение']
+        self.assertTrue(any(card['id']=='ksg-carrier-call-checklist' for card in initial['templates']))
+        self.assertTrue(all('Сергей' not in card['text'] for card in initial['templates']))
         self.assertEqual(len(objections),17)
         self.assertEqual(worker.get(path).status_code,200)
         changed = dict(objections[0],name='Согласованное возражение',revision=initial['revision'])
@@ -359,7 +361,7 @@ class CRMTest(unittest.TestCase):
         self.assertEqual(self.post(self.owner,'/api/telephony/call',{},'POST').status_code,404)
 
     def test_carrier_routes_direction_rate_history_and_permissions(self):
-        worker, _ = self.ready_member()
+        worker, member_id = self.ready_member()
         state = self.owner.get('/api/state').json
         state['data']['partners'].append(dict(id='route-carrier',name='Машины КСГ',
                                               role='Перевозчик',phone='+79000000001'))
@@ -394,6 +396,24 @@ class CRMTest(unittest.TestCase):
                          dict(count=1, minimum='47000.00', maximum='47000.00', average='47000.00'))
         self.assertIsNone(worker.get(path,query_string={**comparison,'compareDays':'10'}).json['analytics'])
         self.assertEqual(worker.get(path,query_string={**comparison,'capacity':'21'}).json['total'],0)
+        call_path = path+'/'+rid+'/calls'
+        call = dict(id='a'*32, result='callback', stage='contact_confirmed',
+                    source='ATI.SU', nextOn='2099-01-11', notes='Подтвердил обратные загрузки')
+        self.assertEqual(self.post(worker,call_path,{**call,'nextOn':''}).status_code,400)
+        self.assertEqual(self.post(worker,call_path,call).status_code,200)
+        self.assertEqual(self.post(worker,call_path,call).status_code,200)
+        detail = worker.get(path+'/'+rid).json
+        self.assertEqual(detail['stage'],'contact_confirmed')
+        self.assertEqual(len(detail['calls']),1)
+        self.assertEqual(detail['calls'][0]['notes'],call['notes'])
+        tasks = [task for task in worker.get('/api/state').json['data']['calls']
+                 if task.get('partnerId')=='route-carrier']
+        self.assertEqual([(task['date'], task['taskType']) for task in tasks],[('2099-01-11','Звонок')])
+        self.assertEqual(self.post(self.owner,'/api/users/'+member_id+'/access',
+                                  dict(sections=['partners'],actions=[],revision=0),'PUT').status_code,200)
+        self.login(worker,'worker','worker-changed-test-password')
+        self.assertEqual(self.post(worker,call_path,{**call,'id':'b'*32}).status_code,403)
+
 
     def test_quick_task_without_deadline_and_deal_scope(self):
         worker, worker_id = self.ready_member()

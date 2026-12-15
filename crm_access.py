@@ -18,6 +18,7 @@ SECTIONS = {
     'notes': 'Заметки', 'templates': 'Шаблоны',
 }
 ACTIONS = {
+    'partners.carriers_call': ('partners', 'Записывать результаты звонков перевозчикам'),
     'partners.carriers_edit': ('partners', 'Редактировать направления и ставки перевозчиков'),
     'templates.edit': ('templates', 'Редактировать скрипты, возражения и сообщения'),
     'cold.view_queue': ('cold', 'Видеть очередь обзвона без ответственного'),
@@ -45,7 +46,7 @@ ACTIONS = {
     'contracts.status': ('contracts', 'Изменять статус договоров'),
     'calculation.paid_search': ('calculation', 'Запускать платный поиск тарифов'),
 }
-DEFAULT_ACTIONS = ['cold.result', 'deals.export', 'partners.archive', 'contracts.create']
+DEFAULT_ACTIONS = ['partners.carriers_call', 'cold.result', 'deals.export', 'partners.archive', 'contracts.create']
 COLLECTION_ACCESS = {
     'items': ('cargo',), 'partners': ('partners',), 'deals': ('deals',),
     'calls': ('tasks', 'calendar'), 'notes': ('notes',), 'templates': ('templates',),
