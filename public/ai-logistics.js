@@ -167,22 +167,27 @@ function renderRouteBrief(result, route, market) {
  <small>Перед заказом уточни доступность машины, НДС, время погрузки, пробег и доплаты.</small></div>`;
 }
 
-function renderCarrierSources(result) {
- const byCompany=new Map();
- for(const row of result.tariffs){
-  if(row.snippet)continue;
-  const company=new URL(row.url).hostname.replace(/^www\./,'');
-  if(!byCompany.has(company))byCompany.set(company,row);
- }
- const routeCompanies=[...byCompany.values()];
- const remainingLinks=result.links.filter(link=>!byCompany.has(new URL(link.url).hostname.replace(/^www\./,'')));
- if(!routeCompanies.length&&!remainingLinks.length)return '';
- return `<div><h3>К кому обратиться за машиной</h3>
- ${routeCompanies.length?`<strong>Перевозчики с тарифом по направлению</strong><ul>${routeCompanies.map(row=>
-  `<li><a class="link" href="${esc(row.url)}" target="_blank" rel="noopener noreferrer">${esc(row.origin)} ↗</a>
-   · ${row.minimum?'от ':''}${logisticsMoney(row.amount)} · уточнить ставку и наличие машины</li>`).join('')}</ul>`:''}
- ${remainingLinks.length?`<details><summary>Объявления и другие источники</summary><ul>${remainingLinks.map(link=>
-  `<li><a class="link" href="${esc(link.url)}" target="_blank" rel="noopener noreferrer">${esc(link.title)} ↗</a></li>`).join('')}</ul></details>`:''}</div>`;
+const freightSourceKinds={
+ tariff:'Опубликованный тариф',truck:'Предложение машины',load:'Заявка на перевозку',aggregator:'Агрегатор тарифов'
+};
+const freightPriority=[
+ ['ATI.SU',/ati\.su/i],['ТК «Ирса»',/tk-irsa\.ru|тк ирса/i],
+ ['MainTransport',/maintransport/i],['ЛогистБиржа',/логист\s*биржа|logistbir/i]
+];
+function freightSource(row){
+ const index=freightPriority.findIndex(([,pattern])=>pattern.test(new URL(row.url).hostname+' '+(row.title||row.origin||'')));
+ return {name:index<0?(row.origin||row.title):freightPriority[index][0],rank:index<0?freightPriority.length:index};
+}
+function renderFreightLinks(result){
+ const priced=new Set(result.tariffs.map(row=>row.url));
+ const links=result.links.filter(link=>!priced.has(link.url)).map(link=>({...link,...freightSource(link)}));
+ if(!links.length)return '';
+ links.sort((a,b)=>a.rank-b.rank);
+ return '<h3>Источники без подтверждённой цены</h3>'+links.map(link=>{
+  const meta=result.sourceMetadata?.[link.url];
+  return `<div class="ai-tariff-row"><a class="link" href="${esc(link.url)}" target="_blank" rel="noopener noreferrer">${esc(link.name)}</a>
+   <small>${esc(freightSourceKinds[meta?.kind]||'Страница из поиска')}</small></div>`;
+ }).join('');
 }
 
 function enableLogisticsRateSearch(form){
@@ -321,24 +326,30 @@ function enableLogisticsRateSearch(form){
     ${search.links.length?`<details><summary>Ссылки из выдачи</summary><ul>${search.links.map(link=>
      `<li><a href="${esc(link.url)}" target="_blank" rel="noopener noreferrer">${esc(link.title)} ↗</a></li>`).join('')}</ul></details>`:''}
     </section>`).join('')}</details>`:'';
+   const sorted=result.tariffs.map((row,index)=>({row,index,...freightSource(row)})).sort((a,b)=>a.rank-b.rank);
    webResults.innerHTML=`<section class="ai-web-tariffs">${renderRouteBrief(result,route,result.briefMarket)}${budget?`<div>
     <strong>${Number(budget.target)>0?`Бюджет по заявке · до ${logisticsMoney(budget.target)}`:'При этих условиях нет бюджета на машину с целевой прибылью'}</strong>
     <small>Расчётный ориентир на весь рейс с учётом НДС перевозчика. Цель — прибыль 10% выручки без НДС после расходов и оценочного АУСН.</small>
     <small>Предел без убытка: ${logisticsMoney(budget.ceiling)}</small></div>`:
     '<p>Укажи ставку заказчика, чтобы получить рекомендованный бюджет на машину.</p>'}
-    <h3>Опубликованные тарифы</h3>
+    <h3>Цены по источникам</h3>
     ${result.searchedAt?`<p>${result.cached?'Сохранённый поиск':result.direct?'Тарифы с сайтов перевозчиков · лимит не потрачен':'Новый поиск Яндекса'} · ${searchTime(result.searchedAt)} МСК</p>`:''}
-    <p>${result.replay?'Поиск по сохранённой выдаче теста. ':''}Публикации перевозчиков. Актуальность цены, НДС и условия оплаты уточняй у перевозчика.</p>
+    ${result.gptStatus==='unavailable'?'<p>GPT временно недоступен. Показаны результаты обычного поиска.</p>':''}
+    <p>${result.replay?'Поиск по сохранённой выдаче теста. ':''}Актуальность цены, НДС и условия оплаты уточняй по первоисточнику.</p>
     ${ratesConflict?`<aside class="ai-tariff-warning" role="status"><strong>Цены расходятся в ${spread.toLocaleString('ru-RU',{maximumFractionDigits:1})} раза</strong>
     <p>Перед расчётом запроси итоговую цену за весь рейс. Подтверждённую сумму можно внести через «Добавить ставку из источника».</p></aside>`:''}
-    ${result.tariffs.map((row,index)=>`<div class="ai-tariff-row"><a class="link" target="_blank" rel="noopener noreferrer" href="${esc(row.url)}">${esc(row.origin)} ↗</a>
+    ${sorted.map(({row,index,name})=>{
+     const meta=result.sourceMetadata?.[row.url];
+     const details=[freightSourceKinds[meta?.kind],meta?.vat,meta?.payment].filter(Boolean).join(' · ');
+     return `<div class="ai-tariff-row"><a class="link" target="_blank" rel="noopener noreferrer" href="${esc(row.url)}">${esc(name)}</a>
      <strong>${row.minimum?'от ':''}${logisticsMoney(row.amount)}</strong>
+     ${details?`<small>Из выдачи · ${esc(details)}</small>`:''}
      <small>${row.checkedAt?`Проверено на сайте · ${searchTime(row.checkedAt)} МСК`:row.snippet?'Из фрагмента Яндекса · сверь с сайтом':row.date?esc(row.date):'Дата тарифа не указана'}</small>
      ${ratesConflict||row.snippet||row.minimum?'<small>Уточнить итоговую цену у перевозчика</small>':
-       `<button type="button" data-web-quote="${index}">Примерить к расчёту</button>`}</div>`).join('')||
+       `<button type="button" data-web-quote="${index}">Примерить к расчёту</button>`}</div>`}).join('')||
      '<p>Для этих параметров опубликованных цен за рейс не найдено.</p>'}
     ${result.tariffs.length===1?'<p>Найдена одна опубликованная цена за рейс.</p>':''}
-    ${renderCarrierSources(result)}
+    ${renderFreightLinks(result)}
     <details><summary>Посчитать по времени и пробегу</summary>
      <div data-trip-tariff><div class="formgrid">
       ${logisticsNumber('trip_base','Цена за смену, ₽',0,1000000000,false)}

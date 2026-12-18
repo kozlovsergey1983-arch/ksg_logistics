@@ -75,7 +75,7 @@ def create_app(config=None):
     app.config['DIADOC'] = environment_settings()
     app.config['FCM_PROJECT_ID'] = os.getenv('FCM_PROJECT_ID', '')
     app.config['AI_LOGISTICS_ENABLED'] = os.getenv('AI_LOGISTICS_ENABLED') == '1'
-    for key in ('KSG_YANDEX_SEARCH_FOLDER', 'KSG_YANDEX_SEARCH_KEY', 'KSG_YANDEX_SEARCH_SAMPLE'):
+    for key in ('KSG_YANDEX_SEARCH_FOLDER', 'KSG_YANDEX_SEARCH_KEY', 'KSG_YANDEX_SEARCH_SAMPLE', 'OPENAI_API_KEY'):
         app.config[key] = os.getenv(key, '')
 
     if config:
