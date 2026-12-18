@@ -56,6 +56,38 @@ class LogisticsTest(unittest.TestCase):
             self.assertEqual(len(fresh['history']), 1)
             self.assertEqual(fresh['history'][0]['terms']['to'], 'Тула')
 
+    def test_paid_search_adds_grounded_gpt_metadata_and_reuses_it(self):
+        self.app.config.update(APP_ENV='production', KSG_YANDEX_SEARCH_FOLDER='fixture',
+                               KSG_YANDEX_SEARCH_KEY='fixture', OPENAI_API_KEY='fixture')
+        url = '/ai-logistics/web-search'
+        source = 'https://carrier.example/route'
+        links = [dict(url=source, title='Тариф перевозчика', passages=['Тариф с НДС, оплата после выгрузки'])]
+        tariffs = [dict(url=source, origin='carrier.example', amount=61000, minimum=False)]
+        output = dict(sources=[dict(id=0, kind='tariff', kindEvidence='Тариф перевозчика',
+                                    vatEvidence='с НДС', paymentEvidence='оплата после выгрузки',
+                                    amount=1, url='https://unrelated.example/')])
+        response = dict(choices=[dict(message=dict(content=json.dumps(output)))])
+        with patch('ai_logistics.logistics_web.search', return_value=links), \
+                patch('ai_logistics.checked_tariffs', return_value=[]), \
+                patch('ai_logistics.logistics_web.search_tariffs', return_value=tariffs), \
+                patch('ai_logistics.logistics_web.fetch', return_value=json.dumps(response).encode()) as gpt:
+            first = self.mutate(url, self.data).json
+            cached = self.mutate(url, self.data).json
+            self.assertEqual(gpt.call_count, 1)
+            self.assertTrue(cached['cached'])
+            self.assertEqual(first['gptStatus'], 'ready')
+            self.assertEqual(first['tariffs'], tariffs)
+            self.assertEqual(cached['sourceMetadata'], first['sourceMetadata'])
+            self.assertEqual(first['sourceMetadata'][source],
+                             dict(kind='tariff', vat='с НДС', payment='оплата после выгрузки'))
+            with self.app.crm_db() as q:
+                q('UPDATE logistics_search_locks SET started=started-86400')
+            gpt.side_effect = TimeoutError()
+            fallback = self.mutate(url, self.data)
+            self.assertEqual(fallback.status_code, 200)
+            self.assertEqual(fallback.json['gptStatus'], 'unavailable')
+            self.assertEqual(fallback.json['tariffs'], tariffs)
+
     def test_two_direct_tariffs_avoid_paid_search_and_fill_empty_history(self):
         self.app.config.update(APP_ENV='production', KSG_YANDEX_SEARCH_FOLDER='fixture',
                                KSG_YANDEX_SEARCH_KEY='fixture')

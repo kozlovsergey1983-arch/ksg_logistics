@@ -466,8 +466,16 @@ def register_ai_logistics(app, db, audit):
                                    remaining=paid_remaining(q)), 502
             abort(502, message + ' Автоповтора нет.')
         tariffs = distinct_tariffs(tariffs, logistics_web.search_tariffs(data, links))
+        metadata = {}
+        gpt_status = ''
+        if not replay and links and app.config['OPENAI_API_KEY']:
+            try:
+                metadata = logistics_web.classify_freight_sources(links, app.config['OPENAI_API_KEY'])
+                gpt_status = 'ready'
+            except (OSError, ValueError, KeyError, TypeError, IndexError):
+                gpt_status = 'unavailable'
         result = {'links': [{'url': link['url'], 'title': link['title']} for link in links],
-                  'tariffs': tariffs}
+                  'tariffs': tariffs, 'sourceMetadata': metadata, 'gptStatus': gpt_status}
         if production:
             with db() as q:
                 q('UPDATE logistics_search_history SET result=? WHERE id=?', (json.dumps(result), attempt))
