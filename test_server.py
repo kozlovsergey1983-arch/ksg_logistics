@@ -415,6 +415,33 @@ class CRMTest(unittest.TestCase):
         self.assertEqual(self.post(worker,call_path,{**call,'id':'b'*32}).status_code,403)
 
 
+    def test_carrier_inn_creates_and_reuses_partner(self):
+        import io
+        from unittest.mock import patch
+
+        inn = '7707083893'
+        data = dict(inn=inn, name={'short_with_opf':'ООО Тест'}, branch_type='MAIN',
+                    address={'value':'г. Москва'}, kpp='770101001', ogrn='1027700000000',
+                    state={'status':'ACTIVE'})
+        lookup_path = '/api/carrier-routes/lookup'
+        self.assertEqual(self.post(self.owner,lookup_path,{'inn':'7707083894'}).status_code,400)
+        with patch.dict(os.environ, {'DADATA_API_KEY':'test-key'}):
+            with patch('urllib.request.urlopen', return_value=io.BytesIO(
+                    json.dumps({'suggestions':[{'data':data}]}).encode())):
+                lookup = self.post(self.owner,lookup_path,{'inn':inn})
+        self.assertEqual(lookup.status_code,200,lookup.json)
+        self.assertEqual(lookup.json['company']['registryStatus'],'Действующая')
+        self.assertEqual(lookup.json['partnerId'],'')
+        route = dict(companyToken=lookup.json['token'],origin='Москва',destination='Казань',body='Тент')
+        self.assertEqual(self.post(self.owner,'/api/carrier-routes',route).status_code,200)
+        self.assertEqual(self.post(self.owner,'/api/carrier-routes',route).status_code,409)
+        self.assertEqual(self.post(self.owner,'/api/carrier-routes',{**route,'destination':'Клин'}).status_code,200)
+        partners = self.owner.get('/api/state').json['data']['partners']
+        matches = [p for p in partners if p.get('inn')==inn]
+        self.assertEqual(len(matches),1)
+        self.assertEqual(matches[0]['name'],'ООО Тест')
+        self.assertEqual(matches[0]['registryStatus'],'Действующая')
+
     def test_quick_task_without_deadline_and_deal_scope(self):
         worker, worker_id = self.ready_member()
         state = self.owner.get('/api/state').json
